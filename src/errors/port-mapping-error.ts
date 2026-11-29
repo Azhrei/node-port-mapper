@@ -30,6 +30,8 @@ export interface PortMappingErrorOptions {
   readonly natProtocol?: NatProtocol;
   /** Raw PCP, NAT-PMP, or UPnP result code, kept for diagnostics. */
   readonly protocolCode?: number | string;
+  /** How long the gateway says the failure will persist. A hold-down for retries. */
+  readonly retryAfterSeconds?: number;
 }
 
 export class PortMappingError extends Error {
@@ -39,6 +41,7 @@ export class PortMappingError extends Error {
   // `exactOptionalPropertyTypes` contract.
   declare readonly natProtocol?: NatProtocol;
   declare readonly protocolCode?: number | string;
+  declare readonly retryAfterSeconds?: number;
 
   constructor(code: PortMappingErrorCode, message: string, options: PortMappingErrorOptions = {}) {
     super(message, options.cause === undefined ? undefined : { cause: options.cause });
@@ -49,6 +52,9 @@ export class PortMappingError extends Error {
     }
     if (options.protocolCode !== undefined) {
       this.protocolCode = options.protocolCode;
+    }
+    if (options.retryAfterSeconds !== undefined) {
+      this.retryAfterSeconds = options.retryAfterSeconds;
     }
   }
 }

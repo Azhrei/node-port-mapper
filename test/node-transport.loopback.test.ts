@@ -5,11 +5,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   NatPmpClient,
   NodeNetworkTransport,
+  PcpClient,
   systemClock,
+  systemRandomSource,
   systemScheduler,
   type UdpMessage,
 } from '../src/index.js';
 import { mapReply, publicAddressReply } from './doubles/nat-pmp-packets.js';
+import { announceReply, mapReply as pcpMapReply, mapped } from './doubles/pcp-packets.js';
 
 // These tests use real sockets, but only on 127.0.0.1, so they need no external network.
 
@@ -262,5 +265,67 @@ describe('NatPmpClient over the real transport', () => {
 
     const lastRequest = requests.at(-1);
     expect(lastRequest?.slice(8)).toEqual([0, 0, 0, 0]);
+  });
+});
+
+describe('PcpClient over the real transport', () => {
+  it('probes, maps, renews, and removes against a loopback gateway', async () => {
+    const requests: number[][] = [];
+    const gatewayPort = await startUdpServer((data, reply) => {
+      const bytes = [...data];
+      requests.push(bytes);
+      if (bytes[1] === 0) {
+        reply(announceReply({ epoch: 100 }));
+        return;
+      }
+      const lifetime =
+        (bytes[4] ?? 0) * 2 ** 24 +
+        ((bytes[5] ?? 0) << 16) +
+        ((bytes[6] ?? 0) << 8) +
+        (bytes[7] ?? 0);
+      reply(
+        pcpMapReply({
+          nonce: bytes.slice(24, 36),
+          protocol: bytes[36] ?? 0,
+          internalPort: ((bytes[40] ?? 0) << 8) | (bytes[41] ?? 0),
+          externalPort: lifetime === 0 ? 0 : 40001,
+          externalAddress: mapped(203, 0, 113, 7),
+          lifetime,
+          epoch: 100,
+        }),
+      );
+    });
+    const client = new PcpClient({
+      transport: new NodeNetworkTransport(),
+      clock: systemClock,
+      scheduler: systemScheduler,
+      random: systemRandomSource,
+      gatewayPort,
+    });
+    const target = { interfaceAddress: LOOPBACK, gatewayAddress: LOOPBACK };
+
+    expect(await client.probe(target)).toBe(true);
+    const mapping = await client.addMapping(target, {
+      internalPort: 8080,
+      protocol: 'TCP',
+      lifetimeSeconds: 600,
+    });
+    expect(mapping).toMatchObject({
+      natProtocol: 'pcp',
+      externalPort: 40001,
+      externalAddress: '203.0.113.7',
+      lifetimeSeconds: 600,
+    });
+    expect(mapping.protocolData?.['nonce']).toMatch(/^[0-9a-f]{24}$/);
+
+    const renewed = await client.renewMapping(mapping);
+    expect(renewed.protocolData?.['nonce']).toBe(mapping.protocolData?.['nonce']);
+
+    await client.removeMapping(renewed);
+    const lastRequest = requests.at(-1);
+    expect(lastRequest?.slice(4, 8)).toEqual([0, 0, 0, 0]);
+    expect(lastRequest?.slice(24, 36)).toEqual(
+      Array.from(Buffer.from(mapping.protocolData?.['nonce'] ?? '', 'hex')),
+    );
   });
 });

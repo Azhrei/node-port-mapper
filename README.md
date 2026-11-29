@@ -17,7 +17,7 @@ npm install @azhrei/node-port-mapper
 
 ## Usage
 
-`NatPmpClient` and the real network transport are available. PCP, UPnP, and `PortManager` are not built yet. Full details are in [`design/core-types-and-interfaces.md`](design/core-types-and-interfaces.md).
+`NatPmpClient`, `PcpClient`, and the real network transport are available. UPnP and `PortManager` are not built yet. Full details are in [`design/core-types-and-interfaces.md`](design/core-types-and-interfaces.md).
 
 ```ts
 import {
@@ -74,7 +74,20 @@ if (await client.probe(target)) {
 
 Calls accept `{ signal }` for cancellation. NAT-PMP is IPv4 only.
 
-To try it against your own router from a checkout, run `npm run build` and then `node scripts/try-nat-pmp.mjs <interface-address> <gateway-address>`. It only reads unless you add `--add`, which creates a short-lived mapping and removes it again.
+PCP has the same shape and adds a `random` source for nonces and retry jitter. It supports IPv4 and global IPv6 gateways. The mapping carries its nonce in `protocolData`, which must be kept to renew or delete it later:
+
+```ts
+import { PcpClient, systemRandomSource } from '@azhrei/node-port-mapper';
+
+const pcp = new PcpClient({
+  transport: new NodeNetworkTransport(),
+  clock: systemClock,
+  scheduler: systemScheduler,
+  random: systemRandomSource,
+});
+```
+
+To try it against your own router from a checkout, run `npm run build` and then `node scripts/try-nat-pmp.mjs <interface-address> <gateway-address>`, or `scripts/try-pcp.mjs` for PCP. It only reads unless you add `--add`, which creates a short-lived mapping and removes it again.
 
 Exports:
 
@@ -83,6 +96,7 @@ Exports:
 - **Interfaces for dependency injection:** `ProtocolClient`, `NetworkTransport`, `UdpSocket`, and `Clock` and `Scheduler` (with `systemClock` and `systemScheduler` defaults).
 - **Transport:** `NodeNetworkTransport` implements `NetworkTransport` with `node:dgram` and `node:http`. It binds UDP sockets to a chosen interface and turns every failure into a `PortMappingError`.
 - **NAT-PMP:** `NatPmpClient`, `NatPmpClientOptions`, `RetryPolicy`, and the reset helpers `detectGatewayReset` and `epochObservationOf`.
+- **PCP:** `PcpClient`, `PcpClientOptions`, `RandomSource` with `systemRandomSource`, and `detectPcpServerReset`. `RetryPolicy` gains `maxDelayMs` and `jitter`, and `PortMappingError` gains `retryAfterSeconds`.
 - **Helpers:** `createMappingId` and `validateMappingRequest`.
 
 ## Development

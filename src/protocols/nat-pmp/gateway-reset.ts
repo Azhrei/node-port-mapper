@@ -13,9 +13,9 @@ const CONSERVATIVE_RATE = 7 / 8;
 /** Seconds of slack before a lower epoch counts as a reset (RFC 6886 section 3.6). */
 const SLACK_SECONDS = 2;
 
-/** Reads the epoch observation stored on a mapping by `NatPmpClient`, if there is one. */
+/** Reads the epoch observation stored on a mapping by `NatPmpClient` or `PcpClient`, if there is one. */
 export function epochObservationOf(mapping: PortMapping): EpochObservation | undefined {
-  if (mapping.natProtocol !== 'nat-pmp') {
+  if (mapping.natProtocol !== 'nat-pmp' && mapping.natProtocol !== 'pcp') {
     return undefined;
   }
   const raw = mapping.protocolData?.['gatewayEpochSeconds'];

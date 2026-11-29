@@ -1,6 +1,6 @@
 # PCP client
 
-Status: **draft for owner review. No code has been written for this feature.** Checked against the text of RFC 6887 (see the verification section at the end).
+Status: **built.** All ten decisions below were accepted as recommended. The design was checked against the text of RFC 6887 (see the verification section at the end).
 
 This feature adds `PcpClient`, an implementation of `ProtocolClient` for the Port Control Protocol (RFC 6887) over the injected `NetworkTransport`. PCP is the successor to NAT-PMP. It adds IPv6, a per-mapping nonce, explicit client address checking, and result codes that describe much more precisely why a request failed.
 
@@ -35,7 +35,7 @@ All integers are big-endian. The gateway listens on UDP port 5351. Version is 2.
 - **Protocol numbers** in MAP data are IANA numbers: 6 for TCP and 17 for UDP.
 - **Nonce:** 96 random bits chosen by the client for each mapping. A renewal or delete must carry the same nonce, protocol, and internal port, or the gateway treats it as a different mapping.
 - **Client IP address** must be the source address of the packet. If the gateway sees a different source (a NAT sits in between), it answers `ADDRESS_MISMATCH`.
-- **Delete:** a MAP request with lifetime 0 and the same nonce, protocol, and internal port. The suggested external port and address MUST be sent as zero and are ignored by the gateway, which copies them into the reply. Deleting a mapping that does not exist succeeds, and deleting one that was not made by a MAP request (a static or outbound mapping) fails with NOT_AUTHORIZED.
+- **Delete:** a MAP request with lifetime 0 and the same nonce, protocol, and internal port. The suggested external port and address MUST be sent as zero (the all-zeros address of the family) and are ignored by the gateway, which copies them into the reply. Deleting a mapping that does not exist succeeds, and deleting one that was not made by a MAP request (a static or outbound mapping) fails with NOT_AUTHORIZED.
 - **Lifetime:** the gateway may grant less or more than requested, and a static mapping reports 2^32-1 seconds. The client treats an absurd value as 24 hours (RFC section 15), so the stored lifetime is capped at 86400 seconds. On an error reply, the lifetime field says how long the same error should be expected to persist (30 seconds for short errors and 30 minutes for long ones is the recommendation), and the client SHOULD NOT repeat the same request within that time. The renewal timing is in `design/port-manager.md`.
 - **Nonce and ownership:** a request for a mapping that exists but carries a different nonce is rejected with NOT_AUTHORIZED, and the error lifetime is the time the existing mapping has left. A client that loses its nonce can therefore neither renew nor delete its own mapping until it expires, which is why the nonce is kept in `protocolData` and in the memento. A client MUST use a different nonce for each server, and may use one per mapping, which is what this design does. Retransmissions use the same nonce.
 - **Packet limits:** a PCP packet is a multiple of 4 bytes and at most 1100 bytes.
@@ -65,7 +65,7 @@ A table of this shape lives in `result-codes.ts`, next to the one for NAT-PMP. A
 
 The RFC specifies an initial retransmission time (IRT) of 3 seconds, a doubling wait capped at 1024 seconds (MRT), and random jitter of plus or minus 10 percent on every wait, with no maximum count. This feature changes `RetryPolicy` and `udpExchange` in two ways, which also benefit later callers:
 
-- `RetryPolicy` gains optional `maxDelayMs` (the cap) and `jitter` (a fraction, for example 0.1).
+- `RetryPolicy` gained optional `maxDelayMs` (the cap) and `jitter` (a fraction, for example 0.1).
 - `udpExchange` gains an optional `random` source used only for jitter. Without jitter nothing changes, so NAT-PMP is untouched.
 
 Each wait is `min(initial * 2^i, maxDelayMs)` times `1 + jitter * (2u - 1)` for a random `u` in `[0, 1)`. The RFC compounds the jitter on the previous wait. Applying it independently to each wait has the same purpose, which is to avoid synchronized retries, and is simpler to test.
@@ -173,7 +173,7 @@ Sends ANNOUNCE (opcode 0). It resolves:
 
 1. `validateMappingRequest`, then check that `interfaceAddress` and `gatewayAddress` are IP addresses of the same family. The mapping is for that interface address.
 2. Create a 12 byte nonce from `RandomSource`.
-3. Send the MAP request with the requested lifetime, the suggested external port (or 0 when none was requested), and the suggested external address `::` (any).
+3. Send the MAP request with the requested lifetime, the suggested external port (or 0 when none was requested), and the suggested external address set to the all-zeros address of the family (`::` for IPv6 and `::ffff:0.0.0.0` for IPv4, RFC 6887 section 5).
 4. On success build the `PortMapping` as NAT-PMP does: `id` from `createMappingId` using the granted external port, `createdAtMs` is the time the reply arrived, `expiresAtMs` is `createdAtMs + lifetime * 1000` with the lifetime capped at 86400 seconds, `externalAddress` comes from the reply (omitted if it is the unspecified address), and the target is copied.
 5. `protocolData` carries `nonce` (24 hex characters) and `gatewayEpochSeconds`, so a restarted process can renew or delete the mapping and can detect a gateway restart.
 

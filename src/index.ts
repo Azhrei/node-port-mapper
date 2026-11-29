@@ -40,3 +40,10 @@ export type { NatPmpClientOptions } from './protocols/nat-pmp/nat-pmp-client.js'
 export { NatPmpClient } from './protocols/nat-pmp/nat-pmp-client.js';
 export type { EpochObservation } from './protocols/nat-pmp/gateway-reset.js';
 export { detectGatewayReset, epochObservationOf } from './protocols/nat-pmp/gateway-reset.js';
+
+export type { RandomSource } from './random/random-source.js';
+export { systemRandomSource } from './random/random-source.js';
+
+export type { PcpClientOptions } from './protocols/pcp/pcp-client.js';
+export { PcpClient } from './protocols/pcp/pcp-client.js';
+export { detectPcpServerReset } from './protocols/pcp/server-reset.js';

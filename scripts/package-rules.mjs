@@ -14,12 +14,15 @@ export const REQUIRED_FILES = [...ALLOWED_ROOT_FILES, 'dist/index.js', 'dist/ind
 export const REQUIRED_EXPORTS = [
   'NatPmpClient',
   'NodeNetworkTransport',
+  'PcpClient',
   'PortMappingError',
   'PortMappingErrorCode',
   'createMappingId',
   'detectGatewayReset',
+  'detectPcpServerReset',
   'epochObservationOf',
   'systemClock',
+  'systemRandomSource',
   'systemScheduler',
   'validateMappingRequest',
 ];

@@ -57,6 +57,6 @@ describe('epochObservationOf', () => {
     expect(
       epochObservationOf({ ...mapping, protocolData: { gatewayEpochSeconds: '-5' } }),
     ).toBeUndefined();
-    expect(epochObservationOf({ ...mapping, natProtocol: 'pcp' })).toBeUndefined();
+    expect(epochObservationOf({ ...mapping, natProtocol: 'upnp' })).toBeUndefined();
   });
 });

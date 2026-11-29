@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { PortMappingError, type UdpMessage, type UdpSocket } from '../src/index.js';
 import { udpExchange, type RetryPolicy } from '../src/network/udp-exchange.js';
 import { FakeClock } from './doubles/fake-clock.js';
+import { FakeRandomSource } from './doubles/fake-random-source.js';
 import { FakeUdpSocket } from './doubles/fake-udp-socket.js';
 
 const retry: RetryPolicy = { initialDelayMs: 250, maxAttempts: 4 };
@@ -15,7 +16,14 @@ const reply = (byte: number): UdpMessage => ({
 const acceptOnes = (message: UdpMessage): number | undefined =>
   message.data[0] === 1 ? 1 : undefined;
 
-function start(overrides: { retry?: RetryPolicy; signal?: AbortSignal; socket?: UdpSocket } = {}) {
+function start(
+  overrides: {
+    retry?: RetryPolicy;
+    signal?: AbortSignal;
+    socket?: UdpSocket;
+    random?: FakeRandomSource;
+  } = {},
+) {
   const clock = new FakeClock();
   const socket = new FakeUdpSocket();
   const promise = udpExchange({
@@ -27,6 +35,7 @@ function start(overrides: { retry?: RetryPolicy; signal?: AbortSignal; socket?: 
     scheduler: clock,
     accept: acceptOnes,
     ...(overrides.signal === undefined ? {} : { signal: overrides.signal }),
+    ...(overrides.random === undefined ? {} : { random: overrides.random }),
   });
   /** Settles to the value or the error, so a test never leaves a rejection unhandled. */
   const outcome = promise.then(
@@ -214,10 +223,72 @@ describe('udpExchange', () => {
     { initialDelayMs: Number.NaN, maxAttempts: 3 },
     { initialDelayMs: 100, maxAttempts: 0 },
     { initialDelayMs: 100, maxAttempts: 1.5 },
+    { initialDelayMs: 100, maxAttempts: 3, maxDelayMs: 50 },
+    { initialDelayMs: 100, maxAttempts: 3, jitter: -0.1 },
+    { initialDelayMs: 100, maxAttempts: 3, jitter: 1 },
   ])('rejects the invalid retry policy %o without sending', async (policy) => {
     const { socket, outcome } = start({ retry: policy });
 
     expect(await outcome).toMatchObject({ error: { code: 'INVALID_ARGUMENT' } });
     expect(socket.sent).toHaveLength(0);
+  });
+
+  it('caps each wait at maxDelayMs', async () => {
+    const { clock, socket } = start({
+      retry: { initialDelayMs: 100, maxAttempts: 6, maxDelayMs: 300 },
+    });
+
+    // waits are 100, 200, 300, 300, 300
+    await clock.advanceMsAsync(100 + 200 + 300);
+    expect(socket.sent).toHaveLength(4);
+    await clock.advanceMsAsync(299);
+    expect(socket.sent).toHaveLength(4);
+    await clock.advanceMsAsync(1);
+    expect(socket.sent).toHaveLength(5);
+  });
+
+  it('scales every wait by 1 plus jitter times the random swing', async () => {
+    // fractions 0 then 0.5 then 0.75 give factors 0.9, 1.0, and 1.05 for a jitter of 0.1
+    const random = new FakeRandomSource()
+      .enqueueFraction(0)
+      .enqueueFraction(0.5)
+      .enqueueFraction(0.75);
+    const { clock, socket } = start({
+      retry: { initialDelayMs: 1000, maxAttempts: 3, jitter: 0.1 },
+      random,
+    });
+
+    await clock.advanceMsAsync(899);
+    expect(socket.sent).toHaveLength(1);
+    await clock.advanceMsAsync(1);
+    expect(socket.sent).toHaveLength(2);
+
+    await clock.advanceMsAsync(1999);
+    expect(socket.sent).toHaveLength(2);
+    await clock.advanceMsAsync(1);
+    expect(socket.sent).toHaveLength(3);
+
+    await clock.advanceMsAsync(4199);
+    expect(socket.sent).toHaveLength(3);
+    expect(random.requestedLengths).toEqual([4, 4, 4]);
+  });
+
+  it('rejects jitter without a random source, before sending', async () => {
+    const { socket, outcome } = start({
+      retry: { initialDelayMs: 100, maxAttempts: 3, jitter: 0.1 },
+    });
+
+    expect(await outcome).toMatchObject({ error: { code: 'INVALID_ARGUMENT' } });
+    expect(socket.sent).toHaveLength(0);
+  });
+
+  it('ignores the random source when no jitter is configured', async () => {
+    const random = new FakeRandomSource();
+    const { clock, socket } = start({ random });
+
+    await clock.advanceMsAsync(250);
+
+    expect(socket.sent).toHaveLength(2);
+    expect(random.requestedLengths).toEqual([]);
   });
 });

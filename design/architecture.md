@@ -67,6 +67,6 @@ classDiagram
 | CI workflow (and npm provenance)            | `ci-and-release.md`            | CI built, release workflow pending |
 | Node network transport (dgram and http)     | `node-network-transport.md`    | Built                              |
 | NAT-PMP client                              | `nat-pmp-client.md`            | Built                              |
-| PCP client                                  | `pcp-client.md`                | Design in review                   |
+| PCP client                                  | `pcp-client.md`                | Built                              |
 | UPnP client                                 | `upnp-client.md`               | Design in review                   |
 | PortManager and MappingMemento              | `port-manager.md`              | Design in review                   |
