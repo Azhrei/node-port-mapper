@@ -63,7 +63,7 @@ classDiagram
 | Packaging and tooling                       | `packaging-and-tooling.md`     | Built                              |
 | Core types, errors, transport, protocol API | `core-types-and-interfaces.md` | Built                              |
 | CI workflow (and npm provenance)            | `ci-and-release.md`            | CI built, release workflow pending |
-| Node network transport (dgram and http)     | not yet written                | Planned                            |
+| Node network transport (dgram and http)     | `node-network-transport.md`    | Design in review                   |
 | NAT-PMP client                              | `nat-pmp-client.md`            | Built                              |
 | PCP client                                  | not yet written                | Planned                            |
 | UPnP client                                 | not yet written                | Planned                            |
