@@ -30,6 +30,8 @@ import {
   protocolNumber,
   type PcpResponse,
 } from './codec.js';
+import { epochObservationOf } from '../nat-pmp/gateway-reset.js';
+import { detectPcpServerReset } from './server-reset.js';
 import { isGlobalIPv6, isUnspecified, toPcpBytes, unspecifiedAddress } from './ip-address.js';
 import { pcpError, PcpResultCode } from './result-codes.js';
 
@@ -112,6 +114,13 @@ export class PcpClient implements ProtocolClient {
         `gatewayPort must be an integer from 1 to 65535, got ${String(this.gatewayPort)}`,
       );
     }
+  }
+
+  /** Whether the epochs of two grants show that the server lost its state between them. */
+  hasGatewayReset(previous: PortMapping, current: PortMapping): boolean {
+    const before = epochObservationOf(previous);
+    const after = epochObservationOf(current);
+    return before !== undefined && after !== undefined && detectPcpServerReset(before, after);
   }
 
   /**

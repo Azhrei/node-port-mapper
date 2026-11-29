@@ -14,6 +14,7 @@ import type {
 } from '../../types/mapping.js';
 import { validateMappingRequest } from '../../types/validation.js';
 import type { CallOptions, ProtocolClient } from '../protocol-client.js';
+import { detectGatewayReset, epochObservationOf } from './gateway-reset.js';
 import {
   NAT_PMP_PORT,
   OPCODE_PUBLIC_ADDRESS,
@@ -110,6 +111,13 @@ export class NatPmpClient implements ProtocolClient {
         `gatewayPort must be an integer from 1 to 65535, got ${String(this.gatewayPort)}`,
       );
     }
+  }
+
+  /** Whether the epochs of two grants show that the gateway restarted between them. */
+  hasGatewayReset(previous: PortMapping, current: PortMapping): boolean {
+    const before = epochObservationOf(previous);
+    const after = epochObservationOf(current);
+    return before !== undefined && after !== undefined && detectGatewayReset(before, after);
   }
 
   /**

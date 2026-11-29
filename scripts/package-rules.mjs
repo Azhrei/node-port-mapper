@@ -12,15 +12,22 @@ export const REQUIRED_FILES = [...ALLOWED_ROOT_FILES, 'dist/index.js', 'dist/ind
  * Add a name here when a feature adds a public runtime export.
  */
 export const REQUIRED_EXPORTS = [
+  'InMemoryMementoStore',
+  'JsonFileMementoStore',
   'NatPmpClient',
   'NodeNetworkTransport',
   'PcpClient',
+  'PortManager',
   'PortMappingError',
   'PortMappingErrorCode',
+  'StaticGatewayLocator',
+  'createDefaultClients',
   'createMappingId',
   'detectGatewayReset',
   'detectPcpServerReset',
   'epochObservationOf',
+  'nodeFileApi',
+  'parseMemento',
   'systemClock',
   'systemRandomSource',
   'systemScheduler',

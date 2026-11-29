@@ -35,6 +35,12 @@ export interface ProtocolClient {
   /** Resolves when the mapping is gone. Removing a mapping that is already gone succeeds. */
   removeMapping(mapping: PortMapping, options?: CallOptions): Promise<void>;
 
+  /**
+   * Compares two grants of the same mapping and tells whether the gateway lost its state in
+   * between. Only protocols whose replies carry an epoch implement this.
+   */
+  hasGatewayReset?(previous: PortMapping, current: PortMapping): boolean;
+
   /** Only protocols that can enumerate implement this. UPnP can, PCP and NAT-PMP cannot. */
   listMappings?(target: GatewayTarget, options?: CallOptions): Promise<readonly PortMapping[]>;
 }

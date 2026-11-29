@@ -1,6 +1,6 @@
 # PortManager and MappingMemento
 
-Status: **draft for owner review. No code has been written for this feature.** The renewal schedule was checked against RFC 6887 (see the verification section at the end).
+Status: **Built.** The owner asked for it to be built directly after the PCP and UPnP clients, so the decisions below were implemented as recommended and stay open for change. The renewal schedule was checked against RFC 6887 (see the verification section at the end).
 
 This feature adds the top of the library: `PortManager` picks the best protocol a gateway supports, creates mappings, keeps them alive by renewing them, notices when the gateway lost them, and survives a crash of the host process through the Memento pattern. The three protocol clients below it only perform single operations. Everything with a lifetime lives here.
 
@@ -122,28 +122,30 @@ class PortManager {
 }
 ```
 
+`protocols` is the priority order as well as the set: `['upnp', 'pcp']` prefers UPnP and never probes NAT-PMP. `StartOptions` has `signal` and `recovery: { policy? }`. `StartResult` has `target`, `selected`, `answered`, and `recovery` when it ran. `recover` takes an optional third `CallOptions` argument and returns `{ policy, results }`, where each result has the mapping `id`, an `outcome` of `adopted`, `released`, `skipped`, or `failed`, and the `error` for the last two.
+
 `start` asks the locator for the target, probes the enabled protocols, and selects one. Its result lists which protocols answered and which was selected, and it rejects with `UNSUPPORTED_PROTOCOL` when none answered. `start` does not recover anything by itself unless `StartOptions.recovery` is given (see recovery).
 
 ### Events
 
 A single `subscribe` function returns an unsubscribe function, like `onMessage` on `UdpSocket`. The listener receives a discriminated union, which is easier to type and test than an emitter:
 
-| Event type          | Meaning                                                                                        |
-| ------------------- | ---------------------------------------------------------------------------------------------- |
-| `protocol-selected` | `start` chose a protocol, with the list of protocols that answered                             |
-| `mapping-added`     | a mapping was created or adopted                                                               |
-| `mapping-renewed`   | a renewal succeeded                                                                            |
-| `mapping-changed`   | a renewal succeeded but the external port or address is not what it was                        |
-| `mapping-removed`   | a mapping was removed on request                                                               |
-| `mapping-lost`      | renewal failed until the lease ran out, and the mapping was dropped                            |
-| `gateway-reset`     | the gateway restarted, so every mapping is being recreated now                                 |
-| `error`             | a background failure that has no caller, for example a failed renewal attempt or a failed save |
+| Event type          | Meaning                                                                                                                                                                                 |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `protocol-selected` | `start` chose a protocol, with the list of protocols that answered                                                                                                                      |
+| `mapping-added`     | a mapping was created or adopted                                                                                                                                                        |
+| `mapping-renewed`   | a renewal succeeded                                                                                                                                                                     |
+| `mapping-changed`   | a renewal succeeded but the external port or address is not what it was                                                                                                                 |
+| `mapping-removed`   | a mapping was removed on request                                                                                                                                                        |
+| `mapping-lost`      | renewal failed until the lease ran out, and the mapping was dropped                                                                                                                     |
+| `gateway-reset`     | the gateway restarted (with its `natProtocol`), so every mapping is being recreated now                                                                                                 |
+| `error`             | a background failure that has no caller (an `Error`, with the `mappingId` when there is one), for example a failed renewal attempt, a failed save, or a mapping `stop` could not remove |
 
-Listener exceptions are caught and ignored so one bad subscriber cannot stop renewals.
+`mapping-changed` carries both `previous` and `mapping`. A renewal that moves a mapping to another external port changes its `id` (the id contains the external port), so `getMappings()` and later events show the new id and `removeMapping` takes it. Listener exceptions are caught and ignored so one bad subscriber cannot stop renewals.
 
 ## Protocol selection
 
-`start` runs the probes of all enabled protocols concurrently, which is safe because each client opens its own socket per operation. It then waits for the results in priority order, PCP then NAT-PMP then UPnP, and picks the first that is true. The total wait is the longest of the failures ahead of the winner, never the sum, and a fast PCP answer ends the wait at once.
+`start` runs the probes of all enabled protocols concurrently, which is safe because each client opens its own socket per operation. It then waits for the results in priority order, PCP then NAT-PMP then UPnP, and picks the first that is true. The total wait is the longest of the failures ahead of the winner, never the sum, and a fast PCP answer ends the wait at once. Probes behind the winner keep running. `StartResult.answered` lists the protocols that had answered when the winner was known, and the fallback list used by `addMapping` waits for the rest, counting a probe that fails as no answer. `stop` and a later `start` abort probes that are still running.
 
 ```mermaid
 sequenceDiagram
@@ -202,7 +204,7 @@ NAT-PMP and PCP replies carry the gateway epoch time. Each client gains an optio
 
 ### Concurrency
 
-All state changes go through one internal async queue, so a renewal, a removal, and a recovery never interleave on the same mapping. Network calls inside the queue are awaited, so operations are processed in the order they were requested. A caller waiting on `addMapping` while a long retry runs does not block timers firing, since the queue only serializes the state mutations and not the waits (each client call runs outside the lock and its result is applied inside it, after checking that the mapping still exists).
+JavaScript runs state changes between awaits without interruption, so the manager needs no lock for them. What it does need is order. Each mapping has at most one operation in flight (`inFlight`): a renewal never starts while another is running, and a removal aborts the renewal, waits for it to settle, and only then calls the client. The result of a renewal is applied only if the mapping is still managed, is not being removed, and the manager has not been stopped. Memento saves go through an internal `AsyncQueue` so they never interleave, and each one writes the latest state. A caller waiting on `addMapping` does not block timers, since only the saves are serialized.
 
 ### Duplicate requests
 
@@ -230,7 +232,7 @@ interface MementoStore {
 - `parseMemento(value: unknown): MappingMemento` validates everything read from outside (version, types, port ranges, protocol values, string lengths) and throws `INVALID_ARGUMENT` with a precise message. A store always passes loaded data through it, because a file on disk is untrusted and may be corrupt or from another version.
 - With a store configured, the manager saves after every change to the managed set (add, remove, renew, lost). Saves are queued so they never interleave and each writes the latest state. A failing save emits `error` and does not fail the operation that caused it.
 - `InMemoryMementoStore` holds one snapshot and is the test double and a simple default.
-- `JsonFileMementoStore` writes JSON to a path through an injected `FileApi` seam (write a temporary file in the same directory, then rename it over the target, so a crash mid-write never leaves a half-written file). `FileApi` defaults to `node:fs/promises`, and tests use a fake. A missing file means no memento. A file that fails `parseMemento` is reported as an error and is not deleted.
+- `JsonFileMementoStore` writes JSON to a path through an injected `FileApi` seam (`readText`, `writeText`, `rename`, and `remove`): write `<path>.tmp` in the same directory and flush it, then rename it over the target, so a crash mid-write never leaves a half-written file. `nodeFileApi` is the default, built on `node:fs/promises` with mode 0600, and tests use `FakeFileApi` and, for the real implementation, a temporary directory. A missing file means no memento. A file that fails `parseMemento` is reported as an error and is not deleted.
 
 ### Recovery
 
@@ -239,13 +241,13 @@ After a crash the previous process's mappings are still on the gateway until the
 - **`adopt`:** keep them. Each mapping is renewed through its own client. A renewal that succeeds becomes a managed mapping again, usually with the same external port, so the application keeps its address across the restart. A mapping that fails is reported.
 - **`release`:** remove them. Each mapping is deleted through its own client. This leaves the gateway clean when the application does not want the old ports.
 
-Both return a `RecoveryReport` listing, per mapping, whether it succeeded and the error if not, and never reject for an individual mapping. A memento for a different gateway than the current target is skipped and reported, because the stored `target` of each mapping is compared with the current one. `StartOptions.recovery` runs this at the end of `start` using the store's `load()`, with the policy the application chose. The default is `adopt`, because it keeps service continuous, and `release` is one option away.
+Both return a `RecoveryReport` listing, per mapping, whether it succeeded and the error if not, and never reject for an individual mapping. A memento for a different gateway than the current target is skipped and reported, because the stored `target` of each mapping is compared with the current one. `StartOptions.recovery` runs this at the end of `start` using the store's `load()`, with the policy the application chose. The default is `adopt`, because it keeps service continuous, and `release` is one option away. A snapshot that cannot be loaded (for example a corrupt file) is reported as an `error` event and `start` carries on without recovery. The corrupt file is not deleted by the load, but the next save replaces it. `recover` skips a mapping that is already managed or whose protocol and internal port are in use, fails a mapping whose protocol is not enabled, and saves the resulting set at the end, so a released mapping is not adopted by a later start.
 
 For UPnP, `listMappings` can find orphans that have no memento (for example the file was lost). That is an application level tool and is not part of automatic recovery, since it would delete mappings the manager did not create.
 
 ### Stopping
 
-`stop()` cancels all timers and aborts renewals in flight. By default it removes every managed mapping from the gateway and clears the store, which is the polite shutdown. `stop({ removeMappings: false })` leaves the mappings in place and leaves the final memento saved, so the next process can adopt them.
+`stop()` cancels all timers, aborts renewals and `addMapping` calls in flight, and cancels probes that are still running. By default it removes every managed mapping from the gateway and clears the store, which is the polite shutdown. A mapping the gateway refuses to remove is reported as an `error` event and stays in the stored snapshot, so the next process can deal with it, and `stop` still resolves. `stop({ removeMappings: false })` leaves the mappings in place and leaves the final memento saved, so the next process can adopt them. Afterwards the manager holds no mappings, and `start` can be called again.
 
 ## Module layout
 
@@ -253,18 +255,20 @@ For UPnP, `listMappings` can find orphans that have no memento (for example the 
 src/manager/
   port-manager.ts         PortManager, PortManagerOptions, events, StartResult
   protocol-selection.ts   the concurrent probe and ordering
-  renewal.ts              scheduling and retry per mapping
+  renewal.ts              nextRenewalAtMs, the RFC 6887 schedule as a pure function
+  default-clients.ts      createDefaultClients
   memento.ts              MappingMemento, parseMemento
   memento-store.ts        MementoStore, InMemoryMementoStore
   json-file-memento-store.ts   JsonFileMementoStore, FileApi
   gateway-locator.ts      GatewayLocator, StaticGatewayLocator
-  async-queue.ts          the serializing queue (internal)
+  async-queue.ts          the serializing queue for saves (internal)
 test/doubles/
   fake-protocol-client.ts    scripted probe, add, renew, remove results with call records
   fake-file-api.ts
 test/
-  port-manager.test.ts, protocol-selection.test.ts, renewal.test.ts,
-  memento.test.ts, memento-store.test.ts, json-file-memento-store.test.ts, async-queue.test.ts
+  port-manager.test.ts, protocol-selection.test.ts, renewal.test.ts, memento.test.ts,
+  memento-store.test.ts (in-memory and file store with the fake), json-file-memento-store.fs.test.ts,
+  async-queue.test.ts, gateway-locator.test.ts, default-clients.test.ts, has-gateway-reset.test.ts
 ```
 
 `ProtocolClient` gains the optional `hasGatewayReset` method, and `createDefaultClients(deps)` builds the three real clients from the shared dependencies. `src/index.ts` exports the manager, memento, store, and locator types and the runtime classes, and `REQUIRED_EXPORTS` gains the runtime ones.
@@ -304,6 +308,7 @@ All with `npm test`. `FakeProtocolClient` scripts every outcome and records call
 
 - RFC 6887 section 11.2.1 gives the renewal schedule used above. RFC 6887 section 8.5 gives the epoch rule, which `detectPcpServerReset` implements, so the epoch check is the right reset trigger for PCP too (with its own tolerances, different from NAT-PMP).
 - Error replies carry a lifetime that acts as a hold-down (RFC 6887 section 7.3), which is why `retryAfterSeconds` exists.
+- Renewal times are rounded up to whole milliseconds, like every other time in the library, and the schedule is a pure function (`nextRenewalAtMs`) so its windows are tested directly.
 - Unchanged and still open: behavior of `rename` over an existing file on Windows, for the file store. Node's `fs.rename` replaces atomically on POSIX and generally on Windows, but this needs a check on the owner's machine.
 
 ## References

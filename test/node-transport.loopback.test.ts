@@ -1,10 +1,14 @@
 import { createSocket, type Socket } from 'node:dgram';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  InMemoryMementoStore,
   NatPmpClient,
   NodeNetworkTransport,
+  PortManager,
+  StaticGatewayLocator,
+  type PortManagerEvent,
   PcpClient,
   systemClock,
   systemRandomSource,
@@ -12,6 +16,7 @@ import {
   UpnpClient,
   type UdpMessage,
 } from '../src/index.js';
+import { FakeClock } from './doubles/fake-clock.js';
 import { mapReply, publicAddressReply } from './doubles/nat-pmp-packets.js';
 import { announceReply, mapReply as pcpMapReply, mapped } from './doubles/pcp-packets.js';
 import { WAN_IP_2, igd2Description, searchResponse, soapOk } from './doubles/upnp-fixtures.js';
@@ -393,5 +398,88 @@ describe('UpnpClient over the real transport', () => {
       'AddPortMapping',
       'DeletePortMapping',
     ]);
+  });
+});
+
+describe('PortManager over the real transport', () => {
+  it('maps, renews, notices a gateway restart, and recovers into a new manager', async () => {
+    let epoch = 1000;
+    const seen: { opcode: number; internalPort: number; lifetime: number }[] = [];
+    const gatewayPort = await startUdpServer((data, reply) => {
+      const bytes = [...data];
+      const opcode = bytes[1] ?? -1;
+      if (opcode === 0) {
+        reply(publicAddressReply({ epoch, address: [203, 0, 113, 7] }));
+        return;
+      }
+      const internalPort = ((bytes[4] ?? 0) << 8) | (bytes[5] ?? 0);
+      const lifetime =
+        (bytes[8] ?? 0) * 2 ** 24 +
+        ((bytes[9] ?? 0) << 16) +
+        ((bytes[10] ?? 0) << 8) +
+        (bytes[11] ?? 0);
+      seen.push({ opcode, internalPort, lifetime });
+      reply(
+        mapReply({
+          opcode: 128 + opcode,
+          epoch,
+          internalPort,
+          externalPort: lifetime === 0 ? 0 : internalPort + 30000,
+          lifetime,
+        }),
+      );
+    });
+
+    const clock = new FakeClock(Date.now());
+    const transport = new NodeNetworkTransport();
+    const store = new InMemoryMementoStore();
+    const target = { interfaceAddress: LOOPBACK, gatewayAddress: LOOPBACK };
+    const build = (): PortManager =>
+      new PortManager({
+        transport,
+        clock,
+        scheduler: clock,
+        random: systemRandomSource,
+        locator: new StaticGatewayLocator(target),
+        store,
+        protocols: ['nat-pmp'],
+        clients: [new NatPmpClient({ transport, clock, scheduler: clock, gatewayPort })],
+      });
+
+    const first = build();
+    const events: PortManagerEvent[] = [];
+    first.subscribe((event) => events.push(event));
+    await first.start();
+    const a = await first.addMapping({ internalPort: 8080, protocol: 'TCP', lifetimeSeconds: 600 });
+    await first.addMapping({ internalPort: 9090, protocol: 'UDP', lifetimeSeconds: 600 });
+    expect(a).toMatchObject({ externalPort: 38080, externalAddress: '203.0.113.7' });
+    expect((await store.load())?.mappings).toHaveLength(2);
+
+    // Time passes and the gateway restarts, so its epoch falls far behind.
+    epoch = 3;
+    await clock.advanceMsAsync(400_000);
+    await vi.waitFor(() => {
+      expect(events.filter((event) => event.type === 'mapping-renewed')).toHaveLength(2);
+    });
+    expect(events.filter((event) => event.type === 'gateway-reset')).toHaveLength(1);
+
+    // The process "crashes" and a new manager adopts what the old one left.
+    await first.stop({ removeMappings: false });
+    const second = build();
+    const result = await second.start({ recovery: { policy: 'adopt' } });
+    expect(result.recovery?.results.map((entry) => entry.outcome)).toEqual(['adopted', 'adopted']);
+    expect(
+      second
+        .getMappings()
+        .map((mapping) => mapping.externalPort)
+        .sort(),
+    ).toEqual([38080, 39090]);
+
+    // A polite shutdown removes them from the gateway and empties the store.
+    seen.length = 0;
+    await second.stop();
+    expect(seen.map((request) => request.lifetime)).toEqual([0, 0]);
+    expect(await store.load()).toBeUndefined();
+    expect(clock.pendingTimerCount).toBe(0);
   });
 });

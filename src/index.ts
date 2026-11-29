@@ -50,3 +50,26 @@ export { detectPcpServerReset } from './protocols/pcp/server-reset.js';
 
 export type { UpnpClientOptions } from './protocols/upnp/upnp-client.js';
 export { UpnpClient } from './protocols/upnp/upnp-client.js';
+
+export type {
+  PortManagerEvent,
+  PortManagerOptions,
+  RecoveryOutcome,
+  RecoveryPolicy,
+  RecoveryReport,
+  RecoveryResult,
+  StartOptions,
+  StartResult,
+  StopOptions,
+} from './manager/port-manager.js';
+export { PortManager } from './manager/port-manager.js';
+export type { DefaultClientDependencies } from './manager/default-clients.js';
+export { createDefaultClients } from './manager/default-clients.js';
+export type { GatewayLocator } from './manager/gateway-locator.js';
+export { StaticGatewayLocator } from './manager/gateway-locator.js';
+export type { MappingMemento } from './manager/memento.js';
+export { parseMemento } from './manager/memento.js';
+export type { MementoStore } from './manager/memento-store.js';
+export { InMemoryMementoStore } from './manager/memento-store.js';
+export type { FileApi, JsonFileMementoStoreOptions } from './manager/json-file-memento-store.js';
+export { JsonFileMementoStore, nodeFileApi } from './manager/json-file-memento-store.js';

@@ -17,7 +17,7 @@ npm install @azhrei/node-port-mapper
 
 ## Usage
 
-`NatPmpClient`, `PcpClient`, `UpnpClient`, and the real network transport are available. `PortManager` is not built yet. Full details are in [`design/core-types-and-interfaces.md`](design/core-types-and-interfaces.md).
+`NatPmpClient`, `PcpClient`, `UpnpClient`, the real network transport, and `PortManager` are available. Full details are in [`design/core-types-and-interfaces.md`](design/core-types-and-interfaces.md).
 
 ```ts
 import {
@@ -100,7 +100,51 @@ const upnp = new UpnpClient({
 });
 ```
 
-To try it against your own router from a checkout, run `npm run build` and then `node scripts/try-nat-pmp.mjs <interface-address> <gateway-address>`, `scripts/try-pcp.mjs` for PCP, or `scripts/try-upnp.mjs` for UPnP. It only reads unless you add `--add`, which creates a short-lived mapping and removes it again.
+### PortManager
+
+`PortManager` is the object most applications use. It probes PCP, NAT-PMP, and UPnP, uses the best one that answers, keeps every mapping renewed on the RFC 6887 schedule, tells you when a mapping changed or was lost, and can restore mappings after a crash. You give it the target, because Node cannot read the default route portably:
+
+```ts
+import {
+  JsonFileMementoStore,
+  NodeNetworkTransport,
+  PortManager,
+  StaticGatewayLocator,
+  systemClock,
+  systemRandomSource,
+  systemScheduler,
+} from '@azhrei/node-port-mapper';
+
+const manager = new PortManager({
+  transport: new NodeNetworkTransport(),
+  clock: systemClock,
+  scheduler: systemScheduler,
+  random: systemRandomSource,
+  locator: new StaticGatewayLocator({
+    interfaceAddress: '192.168.1.20',
+    gatewayAddress: '192.168.1.1',
+  }),
+  store: new JsonFileMementoStore({ path: './mappings.json' }),
+});
+
+manager.subscribe((event) => {
+  if (event.type === 'mapping-lost' || event.type === 'error') console.warn(event);
+});
+
+// Adopt (or use `policy: 'release'` to remove) mappings left by a crashed run.
+await manager.start({ recovery: { policy: 'adopt' } });
+const mapping = await manager.addMapping({
+  internalPort: 8080,
+  protocol: 'TCP',
+  lifetimeSeconds: 3600,
+});
+console.log(mapping.externalAddress, mapping.externalPort);
+
+// Removes the mappings and clears the store. `{ removeMappings: false }` keeps them for the next run.
+await manager.stop();
+```
+
+To try a single protocol against your own router from a checkout, run `npm run build` and then `node scripts/try-nat-pmp.mjs <interface-address> <gateway-address>`, `scripts/try-pcp.mjs` for PCP, or `scripts/try-upnp.mjs` for UPnP. It only reads unless you add `--add`, which creates a short-lived mapping and removes it again.
 
 Exports:
 
@@ -111,6 +155,7 @@ Exports:
 - **NAT-PMP:** `NatPmpClient`, `NatPmpClientOptions`, `RetryPolicy`, and the reset helpers `detectGatewayReset` and `epochObservationOf`.
 - **PCP:** `PcpClient`, `PcpClientOptions`, `RandomSource` with `systemRandomSource`, and `detectPcpServerReset`. `RetryPolicy` gains `maxDelayMs` and `jitter`, and `PortMappingError` gains `retryAfterSeconds`.
 - **UPnP:** `UpnpClient` and `UpnpClientOptions`. `UdpSocketOptions` gains `multicastTtl`.
+- **Manager:** `PortManager` with `PortManagerOptions`, `StartOptions`, `StartResult`, `PortManagerEvent`, and `RecoveryReport`. `MappingMemento` with `parseMemento`, `MementoStore` with `InMemoryMementoStore` and `JsonFileMementoStore` (and its `FileApi`, default `nodeFileApi`), `GatewayLocator` with `StaticGatewayLocator`, and `createDefaultClients`. `ProtocolClient` gains the optional `hasGatewayReset`.
 - **Helpers:** `createMappingId` and `validateMappingRequest`.
 
 ## Development

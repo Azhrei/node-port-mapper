@@ -69,4 +69,4 @@ classDiagram
 | NAT-PMP client                              | `nat-pmp-client.md`            | Built                              |
 | PCP client                                  | `pcp-client.md`                | Built                              |
 | UPnP client                                 | `upnp-client.md`               | Built                              |
-| PortManager and MappingMemento              | `port-manager.md`              | Design in review                   |
+| PortManager and MappingMemento              | `port-manager.md`              | Built                              |
