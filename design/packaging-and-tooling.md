@@ -44,23 +44,25 @@ Published tarball contents are controlled by the `files` whitelist: `dist`, `REA
 
 ## TypeScript configuration
 
-- `tsconfig.json` is the strict, no-emit configuration used by the editor, `npm run typecheck`, and ESLint. It covers `src/`, `test/`, and `vitest.config.ts`.
+- `tsconfig.json` is the strict, no-emit configuration used by the editor, `npm run typecheck`, and ESLint. It covers `src/`, `test/`, `vitest.config.ts`, and `vitest.e2e.config.ts`.
 - `tsconfig.build.json` extends it, emits to `dist/` with declarations, and includes only `src/`.
 - Strictness extras: `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitOverride`, `noPropertyAccessFromIndexSignature`, and `verbatimModuleSyntax`.
 - Relative imports use the `.js` extension, as NodeNext requires.
 
 ## Scripts
 
-| Script                 | Purpose                                                               |
-| ---------------------- | --------------------------------------------------------------------- |
-| `npm test`             | Run unit tests once with Vitest                                       |
-| `npm run test:watch`   | Vitest in watch mode                                                  |
-| `npm run typecheck`    | `tsc --noEmit`                                                        |
-| `npm run lint`         | ESLint                                                                |
-| `npm run format`       | Prettier write                                                        |
-| `npm run format:check` | Prettier check                                                        |
-| `npm run build`        | Clean `dist/`, then compile with `tsconfig.build.json`                |
-| `prepublishOnly`       | typecheck, lint, format check, test, then build. Blocks bad publishes |
+| Script                  | Purpose                                                                                                                          |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `npm test`              | Run unit tests once with Vitest                                                                                                  |
+| `npm run test:watch`    | Vitest in watch mode                                                                                                             |
+| `npm run test:coverage` | Unit tests with V8 coverage (`@vitest/coverage-v8`), written to `coverage/`                                                      |
+| `npm run test:e2e`      | Owner-run end-to-end tests in `test/e2e/` (`*.e2e.test.ts`), configured by `vitest.e2e.config.ts`. Never run by `npm test` or CI |
+| `npm run typecheck`     | `tsc --noEmit`                                                                                                                   |
+| `npm run lint`          | ESLint                                                                                                                           |
+| `npm run format`        | Prettier write                                                                                                                   |
+| `npm run format:check`  | Prettier check                                                                                                                   |
+| `npm run build`         | Clean `dist/`, then compile with `tsconfig.build.json`                                                                           |
+| `prepublishOnly`        | typecheck, lint, format check, test, then build. Blocks bad publishes                                                            |
 
 ## Tests included
 
