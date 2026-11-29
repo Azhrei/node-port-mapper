@@ -1,6 +1,6 @@
 # Node network transport
 
-Status: **draft for owner review. No code has been written for this feature.**
+Status: **built.** All eight decisions below were accepted as recommended.
 
 This feature adds the real implementation of `NetworkTransport` on top of `node:dgram` and `node:http`, so the protocol clients can talk to an actual gateway. It also adds a manual try-it script so real-world testing of NAT-PMP can start as soon as it is built.
 
@@ -36,10 +36,13 @@ classDiagram
     class NodeNetworkApi {
         <<interface>>
         createSocket(type)
-        request(url, options)
+        request(url)
+    }
+    class Scheduler {
+        <<interface>>
     }
     class NodeUdpSocket {
-        send(data, port, address)
+        send(data)
         onMessage(listener)
         close()
     }
@@ -49,11 +52,12 @@ classDiagram
 
     NodeNetworkTransport ..|> NetworkTransport
     NodeUdpSocket ..|> UdpSocket
-    NodeNetworkTransport --> NodeNetworkApi : injected, defaults to node:dgram and node:http
+    NodeNetworkTransport --> NodeNetworkApi : injected with real Node modules as the default
     NodeNetworkTransport --> NodeUdpSocket : creates
+    NodeNetworkTransport --> Scheduler : injected for HTTP timeouts
 ```
 
-`NodeNetworkApi` is a thin seam over the two Node modules. By default it is the real `createSocket` from `node:dgram` and `request` from `node:http`. Unit tests pass fakes, so the translation logic (error mapping, aborts, timeouts, size limits) is tested without any real I/O.
+`NodeNetworkApi` is a thin seam over the two Node modules. HTTP timeouts use the injected `Scheduler` that the NAT-PMP client introduced, so timeout tests need no real waiting and no global timer patching. By default it is the real `createSocket` from `node:dgram` and `request` from `node:http`. Unit tests pass fakes, so the translation logic (error mapping, aborts, timeouts, size limits) is tested without any real I/O.
 
 ## Behavior
 
@@ -96,11 +100,11 @@ Every path (success, failure, abort, timeout) removes its listeners, clears its 
 src/network/
   node-transport.ts        NodeNetworkTransport, NodeNetworkTransportOptions
   node-udp-socket.ts       NodeUdpSocket (internal)
-  node-http.ts             the http request function (internal)
+  node-http.ts             sendHttpRequest (internal)
   node-api.ts              NodeNetworkApi and the default implementation (internal)
 test/
-  node-udp-socket.test.ts      with a fake dgram
-  node-http.test.ts            with a fake http
+  node-udp-socket.test.ts           with a fake dgram
+  node-http.test.ts                 with a fake http and FakeClock
   node-transport.loopback.test.ts   real sockets and servers on 127.0.0.1
 test/doubles/
   fake-node-api.ts
@@ -108,23 +112,31 @@ scripts/
   try-nat-pmp.mjs          manual real-world test (see below)
 ```
 
-`src/index.ts` additionally exports `NodeNetworkTransport` and `NodeNetworkTransportOptions`. The runtime export is added to `REQUIRED_EXPORTS` in `scripts/package-rules.mjs`.
+`src/index.ts` additionally exports `NodeNetworkTransport` and `NodeNetworkTransportOptions`. The options are `api`, `scheduler`, and `httpTimeoutMs`. The runtime export is added to `REQUIRED_EXPORTS` in `scripts/package-rules.mjs`.
 
 ## Test plan
 
 All with `npm test`:
 
-- **Fake-API unit tests:** the socket type for IPv4 and IPv6, bind failure rejecting and closing, send success and failure, send after close, an `error` event after binding not crashing and failing the next send, datagram copying, listener removal, a throwing listener being isolated, idempotent close, header lowercasing and joining, size limit, abort before and during a request, timeout (using Vitest fake timers), non-http scheme rejection, and cleanup after every outcome.
+- **Fake-API unit tests:** the socket type for IPv4 and IPv6, bind failure rejecting and closing, send success and failure, send after close, an `error` event after binding not crashing and failing the next send, datagram copying, listener removal, a throwing listener being isolated, idempotent close, header lowercasing and joining, size limit, abort before and during a request, timeout (using the `FakeClock` as the scheduler), non-http scheme rejection, and cleanup after every outcome.
 - **Loopback tests:** a real UDP echo on `127.0.0.1` and a real HTTP server on `127.0.0.1`, covering a round trip, a 500 response with a body, a hung server hitting the timeout, and an abort. These use only the loopback interface and need no external network. If a CI environment turns out not to allow loopback sockets, they can be moved behind the owner-run suite.
 - **Integration with `NatPmpClient`:** a loopback fake NAT-PMP gateway (a UDP socket on `127.0.0.1` with `gatewayPort` set to a free port) answering probe, add, renew, and remove through the real transport. This proves the whole stack short of a real router.
 - **Types:** `NodeNetworkTransport` satisfies `NetworkTransport`.
 
+## Build notes
+
+- A bind failure closes the socket and keeps a no-op `error` listener, so a second error cannot crash the process.
+- The HTTP code treats `close` before `end` as `NETWORK_ERROR`, and a request destroyed after settling is harmless because its `error` listener stays attached.
+- Caller header names keep their exact spelling. The defaults (`Connection: close` and `Content-Length`) are skipped when the caller supplies the same header in any case, because some routers are picky about header case.
+- The loopback tests all pass in the build environment, including a full NAT-PMP probe, add, renew, and remove through the real transport against a loopback fake gateway.
+
 ## Real-world testing
 
-`scripts/try-nat-pmp.mjs` is a small command line program for you to run on your network. It is not published (the `files` whitelist excludes `scripts/`). It uses the built `dist/`:
+Run `npm run build` first. `scripts/try-nat-pmp.mjs` is a small command line program for you to run on your network. It is not published (the `files` whitelist excludes `scripts/`). It uses the built `dist/`:
 
 ```
 node scripts/try-nat-pmp.mjs <interface-address> <gateway-address> [--port N] [--add] [--keep]
+              [--internal-port N] [--external-port N] [--lifetime SECONDS]
 ```
 
 - Without `--add` it is read only: it probes the gateway and prints the external address.
@@ -133,7 +145,7 @@ node scripts/try-nat-pmp.mjs <interface-address> <gateway-address> [--port N] [-
 
 The gateway address is passed in by hand until the `PortManager` design settles discovery.
 
-## Decisions for review
+## Decisions (accepted)
 
 1. **Seam over Node modules.** Inject a small `NodeNetworkApi` with the real modules as defaults, instead of mocking `node:dgram` with Vitest module mocks. Recommended, for consistency with strict dependency injection.
 2. **Add `timeoutMs` to `HttpRequest`** with a 10 second default, instead of relying only on the caller to pass a signal. Recommended.

@@ -24,6 +24,9 @@ export type {
   UdpSocketOptions,
 } from './network/transport.js';
 
+export type { NodeNetworkTransportOptions } from './network/node-transport.js';
+export { NodeNetworkTransport } from './network/node-transport.js';
+
 export type { CallOptions, ProtocolClient } from './protocols/protocol-client.js';
 
 export type { RetryPolicy } from './network/udp-exchange.js';

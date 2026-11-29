@@ -17,7 +17,7 @@ npm install @azhrei/node-port-mapper
 
 ## Usage
 
-`NatPmpClient` is available. PCP, UPnP, a real network transport, and `PortManager` are not built yet, so the transport you pass to `NatPmpClient` is one you supply. Full details are in [`design/core-types-and-interfaces.md`](design/core-types-and-interfaces.md).
+`NatPmpClient` and the real network transport are available. PCP, UPnP, and `PortManager` are not built yet. Full details are in [`design/core-types-and-interfaces.md`](design/core-types-and-interfaces.md).
 
 ```ts
 import {
@@ -50,10 +50,15 @@ createMappingId({
 NAT-PMP, with every dependency injected:
 
 ```ts
-import { NatPmpClient, systemClock, systemScheduler } from '@azhrei/node-port-mapper';
+import {
+  NatPmpClient,
+  NodeNetworkTransport,
+  systemClock,
+  systemScheduler,
+} from '@azhrei/node-port-mapper';
 
 const client = new NatPmpClient({
-  transport, // your NetworkTransport implementation
+  transport: new NodeNetworkTransport(), // real UDP and HTTP through node:dgram and node:http
   clock: systemClock,
   scheduler: systemScheduler,
 });
@@ -69,11 +74,14 @@ if (await client.probe(target)) {
 
 Calls accept `{ signal }` for cancellation. NAT-PMP is IPv4 only.
 
+To try it against your own router from a checkout, run `npm run build` and then `node scripts/try-nat-pmp.mjs <interface-address> <gateway-address>`. It only reads unless you add `--add`, which creates a short-lived mapping and removes it again.
+
 Exports:
 
 - **Types:** `PortMapping`, `MappingRequest`, `GatewayTarget`, `NatProtocol`, `TransportProtocol`. A `PortMapping` is plain data that survives `JSON.stringify` and `JSON.parse`.
 - **Errors:** `PortMappingError` with a stable `code` from `PortMappingErrorCode`.
 - **Interfaces for dependency injection:** `ProtocolClient`, `NetworkTransport`, `UdpSocket`, and `Clock` and `Scheduler` (with `systemClock` and `systemScheduler` defaults).
+- **Transport:** `NodeNetworkTransport` implements `NetworkTransport` with `node:dgram` and `node:http`. It binds UDP sockets to a chosen interface and turns every failure into a `PortMappingError`.
 - **NAT-PMP:** `NatPmpClient`, `NatPmpClientOptions`, `RetryPolicy`, and the reset helpers `detectGatewayReset` and `epochObservationOf`.
 - **Helpers:** `createMappingId` and `validateMappingRequest`.
 

@@ -1,0 +1,266 @@
+import { createSocket, type Socket } from 'node:dgram';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  NatPmpClient,
+  NodeNetworkTransport,
+  systemClock,
+  systemScheduler,
+  type UdpMessage,
+} from '../src/index.js';
+import { mapReply, publicAddressReply } from './doubles/nat-pmp-packets.js';
+
+// These tests use real sockets, but only on 127.0.0.1, so they need no external network.
+
+const LOOPBACK = '127.0.0.1';
+const cleanups: (() => Promise<void> | void)[] = [];
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) {
+    await cleanup();
+  }
+});
+
+async function startUdpServer(
+  onDatagram: (data: Buffer, reply: (bytes: Uint8Array) => void) => void,
+): Promise<number> {
+  const server: Socket = createSocket('udp4');
+  await new Promise<void>((resolve) => {
+    server.bind(0, LOOPBACK, resolve);
+  });
+  server.on('message', (data, remote) => {
+    onDatagram(data, (bytes) => {
+      server.send(bytes, remote.port, remote.address);
+    });
+  });
+  cleanups.push(() => {
+    server.close();
+  });
+  return server.address().port;
+}
+
+async function startHttpServer(
+  handler: (request: IncomingMessage, response: ServerResponse, body: string) => void,
+): Promise<string> {
+  const server: Server = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on('data', (chunk: Buffer) => chunks.push(chunk));
+    request.on('end', () => {
+      handler(request, response, Buffer.concat(chunks).toString('utf8'));
+    });
+  });
+  await new Promise<void>((resolve) => {
+    server.listen(0, LOOPBACK, resolve);
+  });
+  cleanups.push(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => {
+      server.close(() => {
+        resolve();
+      });
+    });
+  });
+  return `http://${LOOPBACK}:${String((server.address() as AddressInfo).port)}`;
+}
+
+describe('NodeNetworkTransport over loopback UDP', () => {
+  it('round-trips a datagram and reports the source address and port', async () => {
+    const port = await startUdpServer((data, reply) => {
+      reply(Uint8Array.from([...data, 0xff]));
+    });
+    const transport = new NodeNetworkTransport();
+    const socket = await transport.openUdpSocket({ localAddress: LOOPBACK });
+    cleanups.push(() => {
+      socket.close();
+    });
+    const reply = new Promise<UdpMessage>((resolve) => {
+      socket.onMessage(resolve);
+    });
+
+    await socket.send(Uint8Array.of(1, 2, 3), port, LOOPBACK);
+
+    expect(await reply).toEqual({ data: Uint8Array.of(1, 2, 3, 0xff), address: LOOPBACK, port });
+  });
+
+  it('rejects when the local address is not on this machine', async () => {
+    const transport = new NodeNetworkTransport();
+
+    await expect(transport.openUdpSocket({ localAddress: '203.0.113.99' })).rejects.toMatchObject({
+      code: 'NETWORK_ERROR',
+    });
+  });
+
+  it('does not deliver anything after close', async () => {
+    const port = await startUdpServer((data, reply) => {
+      reply(data);
+    });
+    const transport = new NodeNetworkTransport();
+    const socket = await transport.openUdpSocket({ localAddress: LOOPBACK });
+    let delivered = 0;
+    socket.onMessage(() => {
+      delivered += 1;
+    });
+
+    await socket.send(Uint8Array.of(1), port, LOOPBACK);
+    socket.close();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(delivered).toBeLessThanOrEqual(1);
+    await expect(socket.send(Uint8Array.of(1), port, LOOPBACK)).rejects.toMatchObject({
+      code: 'NETWORK_ERROR',
+    });
+  });
+});
+
+describe('NodeNetworkTransport over loopback HTTP', () => {
+  it('performs a GET and returns the body and lowercased headers', async () => {
+    const base = await startHttpServer((_request, response) => {
+      response.writeHead(200, { 'Content-Type': 'text/xml' });
+      response.end('<root/>');
+    });
+
+    const response = await new NodeNetworkTransport().httpRequest({
+      method: 'GET',
+      url: `${base}/rootDesc.xml`,
+    });
+
+    expect(response).toMatchObject({
+      status: 200,
+      headers: { 'content-type': 'text/xml' },
+      body: '<root/>',
+    });
+  });
+
+  it('performs a POST with headers and a UTF-8 body', async () => {
+    let seen:
+      { method: string | undefined; soapAction: string | undefined; body: string } | undefined;
+    const base = await startHttpServer((request, response, body) => {
+      seen = { method: request.method, soapAction: request.headers['soapaction'] as string, body };
+      response.end('ok');
+    });
+
+    await new NodeNetworkTransport().httpRequest({
+      method: 'POST',
+      url: `${base}/ctl`,
+      headers: { SOAPACTION: '"urn:x#Add"' },
+      body: 'héllo',
+      localAddress: LOOPBACK,
+    });
+
+    expect(seen).toEqual({ method: 'POST', soapAction: '"urn:x#Add"', body: 'héllo' });
+  });
+
+  it('returns a 500 fault with its body instead of rejecting', async () => {
+    const base = await startHttpServer((_request, response) => {
+      response.writeHead(500);
+      response.end('<fault>718</fault>');
+    });
+
+    expect(
+      await new NodeNetworkTransport().httpRequest({ method: 'GET', url: `${base}/` }),
+    ).toMatchObject({ status: 500, body: '<fault>718</fault>' });
+  });
+
+  it('does not follow a redirect', async () => {
+    const base = await startHttpServer((_request, response) => {
+      response.writeHead(302, { Location: '/elsewhere' });
+      response.end();
+    });
+
+    expect(
+      await new NodeNetworkTransport().httpRequest({ method: 'GET', url: `${base}/` }),
+    ).toMatchObject({ status: 302, headers: { location: '/elsewhere' } });
+  });
+
+  it('times out when the server never answers', async () => {
+    const base = await startHttpServer(() => undefined);
+
+    await expect(
+      new NodeNetworkTransport().httpRequest({ method: 'GET', url: `${base}/`, timeoutMs: 100 }),
+    ).rejects.toMatchObject({ code: 'NETWORK_TIMEOUT' });
+  });
+
+  it('aborts a request in flight', async () => {
+    const base = await startHttpServer(() => undefined);
+    const controller = new AbortController();
+    const pending = new NodeNetworkTransport().httpRequest({
+      method: 'GET',
+      url: `${base}/`,
+      signal: controller.signal,
+    });
+
+    setTimeout(() => {
+      controller.abort();
+    }, 50);
+
+    await expect(pending).rejects.toMatchObject({ code: 'ABORTED' });
+  });
+
+  it('rejects with NETWORK_ERROR when nothing is listening', async () => {
+    const base = await startHttpServer(() => undefined);
+    const closed = base;
+    // Stop the server first by running its cleanup, then connect to the dead port.
+    await cleanups.pop()?.();
+
+    await expect(
+      new NodeNetworkTransport().httpRequest({ method: 'GET', url: `${closed}/` }),
+    ).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+  });
+});
+
+describe('NatPmpClient over the real transport', () => {
+  it('probes, maps, renews, and removes against a loopback gateway', async () => {
+    const requests: number[][] = [];
+    const gatewayPort = await startUdpServer((data, reply) => {
+      const bytes = [...data];
+      requests.push(bytes);
+      const opcode = bytes[1] ?? -1;
+      if (opcode === 0) {
+        reply(publicAddressReply({ epoch: 100, address: [203, 0, 113, 7] }));
+        return;
+      }
+      const internalPort = ((bytes[4] ?? 0) << 8) | (bytes[5] ?? 0);
+      const lifetime =
+        (bytes[8] ?? 0) * 2 ** 24 +
+        ((bytes[9] ?? 0) << 16) +
+        ((bytes[10] ?? 0) << 8) +
+        (bytes[11] ?? 0);
+      reply(
+        mapReply({
+          opcode: 128 + opcode,
+          epoch: 100,
+          internalPort,
+          externalPort: lifetime === 0 ? 0 : 40001,
+          lifetime,
+        }),
+      );
+    });
+    const client = new NatPmpClient({
+      transport: new NodeNetworkTransport(),
+      clock: systemClock,
+      scheduler: systemScheduler,
+      gatewayPort,
+    });
+    const target = { interfaceAddress: LOOPBACK, gatewayAddress: LOOPBACK };
+
+    expect(await client.probe(target)).toBe(true);
+    const mapping = await client.addMapping(target, {
+      internalPort: 8080,
+      protocol: 'UDP',
+      lifetimeSeconds: 600,
+    });
+    expect(mapping).toMatchObject({
+      id: 'nat-pmp/127.0.0.1/UDP/40001',
+      externalPort: 40001,
+      externalAddress: '203.0.113.7',
+      lifetimeSeconds: 600,
+    });
+    const renewed = await client.renewMapping(mapping);
+    expect(renewed.externalPort).toBe(40001);
+    await client.removeMapping(renewed);
+
+    const lastRequest = requests.at(-1);
+    expect(lastRequest?.slice(8)).toEqual([0, 0, 0, 0]);
+  });
+});

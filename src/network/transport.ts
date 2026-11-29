@@ -29,6 +29,8 @@ export interface HttpRequest {
   /** Source interface address, for multihomed hosts. */
   readonly localAddress?: string;
   readonly signal?: AbortSignal;
+  /** Limit for the whole request including the body. The transport supplies a default. */
+  readonly timeoutMs?: number;
 }
 
 export interface HttpResponse {

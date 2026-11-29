@@ -13,6 +13,7 @@ export const REQUIRED_FILES = [...ALLOWED_ROOT_FILES, 'dist/index.js', 'dist/ind
  */
 export const REQUIRED_EXPORTS = [
   'NatPmpClient',
+  'NodeNetworkTransport',
   'PortMappingError',
   'PortMappingErrorCode',
   'createMappingId',

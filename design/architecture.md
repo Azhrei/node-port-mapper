@@ -32,6 +32,7 @@ classDiagram
     class NetworkTransport {
         <<interface>>
     }
+    class NodeNetworkTransport
     class Clock {
         <<interface>>
     }
@@ -49,6 +50,7 @@ classDiagram
     PCPClient ..|> ProtocolClient
     NATPMPClient ..|> ProtocolClient
     UPnPClient ..|> ProtocolClient
+    NodeNetworkTransport ..|> NetworkTransport
     PCPClient --> NetworkTransport : injected
     NATPMPClient --> NetworkTransport : injected
     UPnPClient --> NetworkTransport : injected
@@ -63,7 +65,7 @@ classDiagram
 | Packaging and tooling                       | `packaging-and-tooling.md`     | Built                              |
 | Core types, errors, transport, protocol API | `core-types-and-interfaces.md` | Built                              |
 | CI workflow (and npm provenance)            | `ci-and-release.md`            | CI built, release workflow pending |
-| Node network transport (dgram and http)     | `node-network-transport.md`    | Design in review                   |
+| Node network transport (dgram and http)     | `node-network-transport.md`    | Built                              |
 | NAT-PMP client                              | `nat-pmp-client.md`            | Built                              |
 | PCP client                                  | not yet written                | Planned                            |
 | UPnP client                                 | not yet written                | Planned                            |

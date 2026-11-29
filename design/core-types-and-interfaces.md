@@ -13,7 +13,7 @@ This is the foundation every later feature builds on: the data types that descri
 
 ## Non-goals
 
-- The real, working transport: the code that uses `node:dgram` and `node:http` to actually send packets. This feature defines only the `NetworkTransport` interface and fakes for tests. That keeps everything here fully provable with `npm test`, because unit tests with fakes cannot show that real sockets work. The real transport is the one piece that talks to a real network, so it is verified by integration and end-to-end tests that the owner runs locally (this project does not run those tests in the build session). It is therefore its own feature, listed in `architecture.md`.
+- The real, working transport (since built, see `node-network-transport.md`): the code that uses `node:dgram` and `node:http` to actually send packets. This feature defines only the `NetworkTransport` interface and fakes for tests. That keeps everything here fully provable with `npm test`, because unit tests with fakes cannot show that real sockets work. The real transport is the one piece that talks to a real network, so it is verified by integration and end-to-end tests that the owner runs locally (this project does not run those tests in the build session). It is therefore its own feature, listed in `architecture.md`.
 - Wire formats, retry schedules, and result-code translation. Each belongs to its protocol feature.
 - `PortManager` behavior and the `MappingMemento` store. These are a separate feature, though `PortMapping` is designed to be stored by it.
 
@@ -211,6 +211,7 @@ export interface HttpRequest {
   readonly body?: string;
   readonly localAddress?: string; // source interface for multihomed hosts
   readonly signal?: AbortSignal;
+  readonly timeoutMs?: number; // limit for the whole request, the transport supplies a default
 }
 
 export interface HttpResponse {
