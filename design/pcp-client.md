@@ -1,6 +1,6 @@
 # PCP client
 
-Status: **draft for owner review. No code has been written for this feature.**
+Status: **draft for owner review. No code has been written for this feature.** Checked against the text of RFC 6887 (see the verification section at the end).
 
 This feature adds `PcpClient`, an implementation of `ProtocolClient` for the Port Control Protocol (RFC 6887) over the injected `NetworkTransport`. PCP is the successor to NAT-PMP. It adds IPv6, a per-mapping nonce, explicit client address checking, and result codes that describe much more precisely why a request failed.
 
@@ -16,7 +16,7 @@ This feature adds `PcpClient`, an implementation of `ProtocolClient` for the Por
 
 - The PEER opcode (mappings for outbound flows) and the options THIRD_PARTY, PREFER_FAILURE, and FILTER. None is needed to open an inbound port. A request that would need them is not offered.
 - Multicast ANNOUNCE listening on port 5350. Gateway restarts are detected from the epoch time in ordinary replies, and the manager renews at half the lifetime anyway. Listening can be added later as an optimization.
-- Link-local IPv6 gateways that need a zone identifier (for example `fe80::1%eth0`). Such addresses are rejected with `UNSUPPORTED_PROTOCOL` for now. Global and unique local IPv6 addresses work.
+- Link-local IPv6 gateways that need a zone identifier (for example `fe80::1%eth0`), and IPv6 source addresses without global reachability. The RFC says link-local and unique local addresses SHOULD NOT be used as the source of a PCP request, so such addresses are rejected with `UNSUPPORTED_PROTOCOL` for now. Global IPv6 addresses and all IPv4 addresses work.
 - Deleting every mapping of the client at once (protocol 0, port 0, lifetime 0). It is a useful recovery tool and may be added to `PortManager` later.
 
 ## Protocol summary (RFC 6887)
@@ -35,8 +35,9 @@ All integers are big-endian. The gateway listens on UDP port 5351. Version is 2.
 - **Protocol numbers** in MAP data are IANA numbers: 6 for TCP and 17 for UDP.
 - **Nonce:** 96 random bits chosen by the client for each mapping. A renewal or delete must carry the same nonce, protocol, and internal port, or the gateway treats it as a different mapping.
 - **Client IP address** must be the source address of the packet. If the gateway sees a different source (a NAT sits in between), it answers `ADDRESS_MISMATCH`.
-- **Delete:** a MAP request with lifetime 0 and the same nonce, protocol, and internal port. The suggested external port and address are ignored.
-- **Lifetime:** the gateway may grant less or more than requested. Clients renew at half the granted lifetime.
+- **Delete:** a MAP request with lifetime 0 and the same nonce, protocol, and internal port. The suggested external port and address MUST be sent as zero and are ignored by the gateway, which copies them into the reply. Deleting a mapping that does not exist succeeds, and deleting one that was not made by a MAP request (a static or outbound mapping) fails with NOT_AUTHORIZED.
+- **Lifetime:** the gateway may grant less or more than requested, and a static mapping reports 2^32-1 seconds. The client treats an absurd value as 24 hours (RFC section 15), so the stored lifetime is capped at 86400 seconds. On an error reply, the lifetime field says how long the same error should be expected to persist (30 seconds for short errors and 30 minutes for long ones is the recommendation), and the client SHOULD NOT repeat the same request within that time. The renewal timing is in `design/port-manager.md`.
+- **Nonce and ownership:** a request for a mapping that exists but carries a different nonce is rejected with NOT_AUTHORIZED, and the error lifetime is the time the existing mapping has left. A client that loses its nonce can therefore neither renew nor delete its own mapping until it expires, which is why the nonce is kept in `protocolData` and in the memento. A client MUST use a different nonce for each server, and may use one per mapping, which is what this design does. Retransmissions use the same nonce.
 - **Packet limits:** a PCP packet is a multiple of 4 bytes and at most 1100 bytes.
 
 ### Result codes
@@ -58,7 +59,7 @@ All integers are big-endian. The gateway listens on UDP port 5351. Version is 2.
 | 12   | ADDRESS_MISMATCH        | `ROUTER_ERROR` (message says a NAT sits in front of this host) |
 | 13   | EXCESSIVE_REMOTE_PEERS  | `QUOTA_EXCEEDED`                                               |
 
-A table of this shape lives in `result-codes.ts`, next to the one for NAT-PMP. An unknown code maps to `ROUTER_ERROR`.
+A table of this shape lives in `result-codes.ts`, next to the one for NAT-PMP. An unknown code maps to `ROUTER_ERROR`. The error lifetime of the reply is exposed as `retryAfterSeconds` (see decision 10), and NOT_AUTHORIZED caused by a nonce mismatch is described in the message.
 
 ### Retransmission
 
@@ -154,18 +155,18 @@ sequenceDiagram
 A reply is accepted only if all of these hold, otherwise it is ignored and the wait continues:
 
 1. It comes from the gateway address and the configured gateway port.
-2. It is at least 24 bytes, its length is a multiple of 4, and its version is 2. A version 0 reply is the NAT-PMP form of "unsupported version" and is handled as described under `probe`.
+2. It is at least 24 bytes, at most 1100 bytes, its length is a multiple of 4, and its version is 2. The one exception is an UNSUPP_VERSION reply (result code 1 with the R bit set), which is accepted whatever its version or length, because a NAT-PMP only gateway answers a PCP request with an 8 byte version 0 reply (RFC section 9 and Appendix A). It is handled as described under `probe` and otherwise fails the call with `UNSUPPORTED_PROTOCOL`.
 3. The R bit is set and the opcode equals the request opcode.
-4. For MAP, it is at least 60 bytes and the nonce, protocol, and internal port equal the request. A short reply of the right opcode and nonce fails the call with `INVALID_RESPONSE` rather than waiting, as in NAT-PMP.
+4. For MAP, it is at least 60 bytes and the nonce, protocol, and internal port equal the request. This holds for error replies too, because a server answers an error with a full copy of the request (RFC section 8.2), so an error reply shorter than that is ignored. A reply of the right opcode that is too short for its type fails the call with `INVALID_RESPONSE` rather than waiting, as in NAT-PMP.
 
-A non-zero result code in a reply that matches (an error reply may be only 24 bytes, and MAP data is echoed where present) fails the call through the table above.
+A non-zero result code in a reply that matches fails the call through the table above.
 
 ### `probe`
 
 Sends ANNOUNCE (opcode 0). It resolves:
 
-- `true` for a version 2 reply with result code 0, and for any other version 2 reply except UNSUPP_VERSION (the gateway speaks PCP even if it refuses this request).
-- `false` when the gateway answers with version 0 or with UNSUPP_VERSION (a NAT-PMP only gateway), when nothing answers within the probe schedule, when a reply is malformed, or when either address is not a valid IP address.
+- `true` for a version 2 reply with result code 0, and for any other version 2 reply (the gateway speaks PCP even if it refuses this request). ANNOUNCE changes no state on the gateway and a successful reply has lifetime 0 (RFC section 14.1).
+- `false` when the gateway answers with UNSUPP_VERSION, which for version 0 means a NAT-PMP only gateway and for any other version means one that cannot speak version 2, when nothing answers within the probe schedule, when a reply is malformed, or when either address is not a valid IP address.
 - It rejects only for abort or a local transport failure, as the `ProtocolClient` contract requires.
 
 ### `addMapping`
@@ -173,23 +174,24 @@ Sends ANNOUNCE (opcode 0). It resolves:
 1. `validateMappingRequest`, then check that `interfaceAddress` and `gatewayAddress` are IP addresses of the same family. The mapping is for that interface address.
 2. Create a 12 byte nonce from `RandomSource`.
 3. Send the MAP request with the requested lifetime, the suggested external port (or 0 when none was requested), and the suggested external address `::` (any).
-4. On success build the `PortMapping` as NAT-PMP does: `id` from `createMappingId` using the granted external port, `createdAtMs` is the time the reply arrived, `expiresAtMs` is `createdAtMs + lifetime * 1000`, `externalAddress` comes from the reply (omitted if it is the unspecified address), and the target is copied.
+4. On success build the `PortMapping` as NAT-PMP does: `id` from `createMappingId` using the granted external port, `createdAtMs` is the time the reply arrived, `expiresAtMs` is `createdAtMs + lifetime * 1000` with the lifetime capped at 86400 seconds, `externalAddress` comes from the reply (omitted if it is the unspecified address), and the target is copied.
 5. `protocolData` carries `nonce` (24 hex characters) and `gatewayEpochSeconds`, so a restarted process can renew or delete the mapping and can detect a gateway restart.
 
 PCP returns the external address in the MAP response, so unlike NAT-PMP there is no extra request.
 
 ### `renewMapping` and `removeMapping`
 
-Both reuse the nonce from `protocolData`. A mapping without a valid nonce, or one made by another protocol, is rejected with `INVALID_ARGUMENT`. A renewal asks for the granted external port and lifetime, and the result may have a different port if the gateway lost the old mapping. A delete uses lifetime 0 and succeeds if the gateway reports the mapping already gone (a successful reply).
+Both reuse the nonce from `protocolData`. A mapping without a valid nonce, or one made by another protocol, is rejected with `INVALID_ARGUMENT`. A renewal asks for the granted external address and port in the suggested fields, so a gateway that lost state can recreate the mapping unchanged (RFC section 11.2.1), and for the granted lifetime. The result may have a different port, because the client must assume its suggestion may never be granted. A delete uses lifetime 0 and zero in the suggested fields, and succeeds when the gateway reports the mapping already gone, which it does with a SUCCESS reply.
 
 ### Gateway reset detection (`server-reset.ts`)
 
-After a gateway reboot the epoch time restarts, and the gateway no longer holds the mapping. The client keeps C1 (local time of the previous reply) and S1 (its epoch). With the next reply at C2 and epoch S2, the RFC says state was lost if either condition holds:
+After a gateway reboot the epoch time restarts, and the gateway no longer holds the mapping. The client keeps `prev_client_time` and `prev_server_time` from the previous reply. With the next reply, it computes `client_delta` and `server_delta` as the elapsed local and server seconds. RFC 6887 section 8.5 treats the epoch as invalid, meaning state may have been lost, if any of these holds, using integer arithmetic:
 
-- `(C2 - C1) + 2 < (S2 - S1) - (S2 - S1) / 16` (the gateway clock ran too fast)
-- `(S2 - S1) + 2 < (C2 - C1) - (C2 - C1) / 8` (the gateway clock ran too slow, or the epoch went backwards)
+- the server epoch is less than the previous one by more than one second (up to one second backwards is tolerated for packet reordering)
+- `client_delta + 2 < server_delta - server_delta / 16` (the server clock ran fast)
+- `server_delta + 2 < client_delta - client_delta / 16` (the server clock ran slow)
 
-The second condition is the same rule NAT-PMP uses. `detectPcpServerReset` implements both, and the existing `epochObservationOf` already reads `gatewayEpochSeconds` from `protocolData` and now accepts `pcp` as well as `nat-pmp`.
+The first reply from a server is always valid. This is **not** the same rule as NAT-PMP, which uses a tolerance of one eighth (`7/8`) and has no fast-clock condition, so `detectPcpServerReset` is a separate function from `detectGatewayReset`. A local clock that went backwards is treated as no time elapsed. `epochObservationOf` already reads `gatewayEpochSeconds` from `protocolData` and now accepts `pcp` as well as `nat-pmp`.
 
 ### Addresses (`ip-address.ts`)
 
@@ -240,21 +242,27 @@ All with `npm test`, using `FakeNetworkTransport`, `FakeClock`, and `FakeRandomS
 3. **Nonce stored in `protocolData`** as hex, so mappings survive a crash. Recommended.
 4. **`RandomSource` seam** for nonces and jitter, instead of calling `crypto` directly. Recommended, for the same reason as `Clock` and `Scheduler`.
 5. **Retry schedule:** RFC schedule capped at 5 attempts for requests, 1 second and 3 attempts for `probe`, with jitter applied to each wait independently. Recommended.
-6. **`probe` uses ANNOUNCE,** and a version 0 reply means "not PCP". Recommended, because ANNOUNCE changes no state on the gateway.
+6. **`probe` uses ANNOUNCE,** and an UNSUPP_VERSION reply (version 0 from a NAT-PMP only gateway) means "not PCP". Recommended, because ANNOUNCE changes no state on the gateway.
 7. **Multicast ANNOUNCE listening deferred.** Recommended.
 8. **Result code mapping** as in the table, in particular MALFORMED_REQUEST and ADDRESS_MISMATCH becoming `ROUTER_ERROR` with explanatory messages instead of adding new library error codes. Recommended.
-9. **`epochObservationOf` shared** by NAT-PMP and PCP, with a separate `detectPcpServerReset` because PCP checks a second condition. Recommended.
+9. **`epochObservationOf` shared** by NAT-PMP and PCP, with a separate `detectPcpServerReset` because PCP uses a different tolerance (one sixteenth, in both directions) and also checks for the epoch going backwards. Recommended.
+10. **Optional `retryAfterSeconds` on `PortMappingError`,** set from the lifetime of an error reply, so the PortManager can hold off repeating a failed request (RFC section 7.3). This is a small addition to the core types. Recommended.
 
-## Items to verify before coding
+## Verification against RFC 6887
 
-I wrote this from my knowledge of RFC 6887. The fetch of the RFC text needed an approval that went unanswered in this session, so check these against the RFC before writing the codec:
+The text of RFC 6887 was supplied by the owner and this design was checked against it. Confirmed as written: the 24 byte request and response headers and their field order, the 36 byte MAP data and 60 byte MAP packets, version 2, the 1100 byte limit and multiple of 4 rule, IPv4-mapped addresses, result codes 0 to 13 with their meanings, UDP port 5351 for requests and 5350 and the multicast addresses `224.0.0.1` and `ff02::1` for restart announcements, IRT 3 seconds and MRT 1024 seconds with MRC and MRD of 0, a jitter of plus or minus 0.1 that compounds on the previous wait, and ANNOUNCE having no payload and lifetime 0.
 
-- The exact field layouts and sizes in the tables above, especially the reserved fields in the response header.
-- Whether a delete must carry a zero suggested external port, or whether the field is ignored.
-- The two epoch conditions and their constants in the section on client state loss.
-- Whether an UNSUPP_VERSION reply is version 0 or version 2 for a PCP-capable gateway that does not support this client version, and what it carries.
-- The initial retransmission and maximum values (3 seconds, 1024 seconds) and the jitter range.
-- Whether the lifetime of an error reply has meaning the client should honor before retrying.
+Corrected by the check:
+
+- The reset rule has a `/16` tolerance in both directions and a separate check for the epoch going backwards by more than one second. The earlier draft used `/8` for the second condition, which is the NAT-PMP rule.
+- A delete must send zeros in the suggested external port and address (they are ignored and echoed).
+- UNSUPP_VERSION replies are accepted whatever their version and length, and a version 0 one means a NAT-PMP only server.
+- Error replies echo the full request, so the nonce check applies to them as well.
+- A nonce mismatch gives NOT_AUTHORIZED, which makes keeping the nonce essential.
+- The client caps an absurd lifetime at 24 hours, and the error lifetime is a request not to retry for that long.
+- IPv6 sources that are link-local or unique local are discouraged (section 8.4), so they are refused.
+
+Still open: nothing about the wire format. Behavior of real gateways (several are known to answer ANNOUNCE with odd lifetimes or to ignore the suggested external address) can only be checked by the owner with `scripts/try-pcp.mjs`.
 
 ## References
 

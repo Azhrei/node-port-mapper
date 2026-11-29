@@ -1,6 +1,6 @@
 # PortManager and MappingMemento
 
-Status: **draft for owner review. No code has been written for this feature.**
+Status: **draft for owner review. No code has been written for this feature.** The renewal schedule was checked against RFC 6887 (see the verification section at the end).
 
 This feature adds the top of the library: `PortManager` picks the best protocol a gateway supports, creates mappings, keeps them alive by renewing them, notices when the gateway lost them, and survives a crash of the host process through the Memento pattern. The three protocol clients below it only perform single operations. Everything with a lifetime lives here.
 
@@ -84,7 +84,7 @@ classDiagram
     PortManager --> MementoStore : injected and optional
     PortManager --> Clock : injected
     PortManager --> Scheduler : injected
-    PortManager --> RandomSource : injected for the instance id
+    PortManager --> RandomSource : injected for the instance id and renewal jitter
     PortManager ..> MappingMemento : creates and restores
     PcpClient ..|> ProtocolClient
     NatPmpClient ..|> ProtocolClient
@@ -106,8 +106,7 @@ interface PortManagerOptions {
   readonly store?: MementoStore;
   readonly protocols?: readonly NatProtocol[]; // default ['pcp', 'nat-pmp', 'upnp']
   readonly clients?: readonly ProtocolClient[]; // replaces the defaults, for tests
-  readonly renewAtFraction?: number; // default 0.5
-  readonly renewRetry?: RetryPolicy; // default 10 s initial, doubling, capped at 5 minutes
+  readonly minRenewGapSeconds?: number; // default 4, the smallest gap between renewal attempts
 }
 
 class PortManager {
@@ -180,7 +179,7 @@ stateDiagram-v2
     [*] --> Requesting
     Requesting --> Active : gateway granted
     Requesting --> [*] : request failed
-    Active --> Renewing : timer at half the lifetime
+    Active --> Renewing : timer in the renewal window
     Renewing --> Active : renewed
     Renewing --> Renewing : renewal failed and retried
     Renewing --> Lost : lease ran out
@@ -192,9 +191,9 @@ stateDiagram-v2
 
 ### Renewal
 
-- After a mapping is granted, one timer is set with the injected `Scheduler` for `renewAtFraction` of the granted lifetime counted from `createdAtMs`. The default fraction is one half, which is what the RFCs recommend for NAT-PMP and PCP and which suits UPnP leases too.
+- After a mapping is granted, one timer is set with the injected `Scheduler` for the first renewal attempt, using the schedule of RFC 6887 section 11.2.1 for every protocol. Attempt `k` (counting from 0) is made at a random point between `1 - 2^-(k+1)` and `1 - 2^-(k+1) + 2^-(k+3)` of the granted lifetime, counted from `createdAtMs`. That is between 1/2 and 5/8 for the first attempt, then 3/4 to 13/16, then 7/8 to 29/32, and so on, so the attempts close in on expiry. The random point comes from `RandomSource`. Attempts are never closer than `minRenewGapSeconds` (4 by default), and no attempt is made at or after `expiresAtMs`. The first attempt at half the lifetime is also what RFC 6886 recommends for NAT-PMP, and it suits UPnP leases.
 - A renewal calls the owning client's `renewMapping`. On success the stored mapping is replaced, the timer is set again, `mapping-renewed` is emitted, and `mapping-changed` is emitted too if the external port or address differs.
-- A failed renewal does not end the mapping. It is retried on the `renewRetry` schedule (10 seconds, doubling, capped at 5 minutes) with an `error` event per failure, until `expiresAtMs`. After that the mapping is `Lost`: it is dropped and `mapping-lost` is emitted. If the application still wants it, it calls `addMapping` again.
+- A failed renewal does not end the mapping. It is retried on the next point of the schedule above, with an `error` event per failure, until `expiresAtMs`. When the failure is a `PortMappingError` with `retryAfterSeconds` (an error reply that says how long it will persist, from PCP), the next attempt is not made before that time. After that the mapping is `Lost`: it is dropped and `mapping-lost` is emitted. If the application still wants it, it calls `addMapping` again.
 - Removing a mapping, or stopping the manager, cancels its timer and aborts a renewal in flight through a per-mapping `AbortController`.
 
 ### Gateway restart
@@ -276,7 +275,7 @@ All with `npm test`. `FakeProtocolClient` scripts every outcome and records call
 
 - **Selection:** priority order, a slow higher priority protocol beating a fast lower one (the wait is for the higher one), all false rejecting `UNSUPPORTED_PROTOCOL`, a rejecting probe failing `start`, fallbacks recorded, and `protocols` restricting the set.
 - **Add and fallback:** success, `UNSUPPORTED_PROTOCOL` moving to the next protocol, other errors not falling back, duplicates rejected, and an abort.
-- **Renewal:** the timer fires at exactly half the lifetime, the new lifetime and port are used, `mapping-changed` only when something changed, retry schedule on failure with `error` events, `mapping-lost` at expiry, and no timers left after removal or stop.
+- **Renewal:** with a scripted `RandomSource`, the first attempt falls in the 1/2 to 5/8 window and the later ones in the 3/4 and 7/8 windows, attempts are at least 4 seconds apart and none is at or after expiry, `retryAfterSeconds` delays the next attempt, the new lifetime and port are used, `mapping-changed` only when something changed, `error` events on failure, `mapping-lost` at expiry, and no timers left after removal or stop.
 - **Gateway reset:** a reset on one renewal renews every other mapping at once and emits `gateway-reset` once.
 - **Concurrency:** a removal during a renewal wins and aborts it, two renewals never overlap on one mapping, and event order is stable.
 - **Memento:** a snapshot is a deep copy, round trips through `JSON.stringify` and `parseMemento`, and parsing rejects every kind of corrupt input without throwing anything but `PortMappingError`.
@@ -289,7 +288,7 @@ All with `npm test`. `FakeProtocolClient` scripts every outcome and records call
 
 1. **Probe all protocols concurrently and pick by priority** (PCP, NAT-PMP, UPnP). Recommended, since it bounds the wait by the slowest higher-priority failure.
 2. **Fall back to the next protocol only on `UNSUPPORTED_PROTOCOL`,** never on timeouts or quota errors. Recommended.
-3. **Renew at half the lifetime,** with a retry schedule until the lease expires, then drop and report `mapping-lost`. Recommended.
+3. **Renew on the RFC 6887 schedule** (1/2 to 5/8 of the lifetime, then 3/4, then 7/8, with jitter and at least 4 seconds apart) for every protocol, until the lease expires, then drop and report `mapping-lost`. Recommended.
 4. **On a detected gateway reset, renew every mapping immediately.** Recommended. It needs the optional `hasGatewayReset` on `ProtocolClient`.
 5. **Events through `subscribe` with a discriminated union,** instead of `EventEmitter`. Recommended.
 6. **Duplicate protocol and internal port rejected** instead of silently changing the mapping. Recommended.
@@ -299,12 +298,13 @@ All with `npm test`. `FakeProtocolClient` scripts every outcome and records call
 10. **Recovery default is `adopt`,** with `release` available. Recommended.
 11. **Ship `JsonFileMementoStore`** with an injected `FileApi` and atomic rename, in this feature. Recommended, since crash recovery is a core goal and the file store is what makes it real.
 12. **`stop()` removes mappings and clears the store by default.** Recommended.
+13. **Honor `retryAfterSeconds`** on a failed renewal, and fail a repeated `addMapping` for the same protocol and internal port fast while the hold-down lasts. This needs the optional `retryAfterSeconds` field on `PortMappingError` (see `design/pcp-client.md`, decision 10). Recommended.
 
-## Items to verify before coding
+## Verification against the specifications
 
-- That the epoch based reset check is the right trigger for PCP as well as NAT-PMP, which depends on the final PCP design review.
-- The renewal timing recommendations in RFC 6886 and RFC 6887 (half the lifetime, with the retry behavior) against the numbers chosen here.
-- Behavior of `rename` over an existing file on Windows, for the file store. Node's `fs.rename` replaces atomically on POSIX and generally on Windows, but this needs a check on the owner's machine.
+- RFC 6887 section 11.2.1 gives the renewal schedule used above. RFC 6887 section 8.5 gives the epoch rule, which `detectPcpServerReset` implements, so the epoch check is the right reset trigger for PCP too (with its own tolerances, different from NAT-PMP).
+- Error replies carry a lifetime that acts as a hold-down (RFC 6887 section 7.3), which is why `retryAfterSeconds` exists.
+- Unchanged and still open: behavior of `rename` over an existing file on Windows, for the file store. Node's `fs.rename` replaces atomically on POSIX and generally on Windows, but this needs a check on the owner's machine.
 
 ## References
 

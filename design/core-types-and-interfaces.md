@@ -77,6 +77,7 @@ classDiagram
         +code PortMappingErrorCode
         +natProtocol NatProtocol optional
         +protocolCode number or string optional
+        +retryAfterSeconds number optional
         +cause unknown optional
     }
 
@@ -267,12 +268,14 @@ export interface PortMappingErrorOptions {
   readonly cause?: unknown;
   readonly natProtocol?: NatProtocol;
   readonly protocolCode?: number | string; // raw PCP, NAT-PMP, or UPnP code, for diagnostics
+  readonly retryAfterSeconds?: number; // how long the gateway says the failure will persist (PCP error lifetime), a hold-down for retries
 }
 
 export class PortMappingError extends Error {
   readonly code: PortMappingErrorCode;
   readonly natProtocol?: NatProtocol;
   readonly protocolCode?: number | string;
+  readonly retryAfterSeconds?: number;
   constructor(code: PortMappingErrorCode, message: string, options?: PortMappingErrorOptions);
 }
 ```
@@ -313,7 +316,7 @@ Relative imports use the `.js` extension, per `NodeNext`. Everything a consumer 
 
 Run with `npm test` (unit only):
 
-- `PortMappingError`: sets `name`, `code`, `natProtocol`, `protocolCode`; `cause` is the standard `Error.cause`; passes `instanceof Error` and `instanceof PortMappingError`.
+- `PortMappingError`: sets `name`, `code`, `natProtocol`, `protocolCode`, `retryAfterSeconds`; `cause` is the standard `Error.cause`; passes `instanceof Error` and `instanceof PortMappingError`.
 - `createMappingId`: deterministic, differs when any identifying field differs, same for equal inputs.
 - `validateMappingRequest`: accepts boundary values (ports 1 and 65535, lifetime 1 and 4294967295). Rejects port 0, 65536, fractions, `NaN`, lifetime 0, negative, and over 32 bits. Always throws `INVALID_ARGUMENT`.
 - `PortMapping` JSON round trip: `JSON.parse(JSON.stringify(m))` deep-equals `m`.
@@ -336,7 +339,7 @@ Run with `npm test` (unit only):
 
 Details settled while building that the design above did not spell out:
 
-- `PortMappingError` declares `natProtocol` and `protocolCode` with `declare`. Plain optional class fields are created as `undefined` under ES2022 class-field semantics, which would break the `exactOptionalPropertyTypes` meaning of absent. With `declare` they exist only when given.
+- `PortMappingError` declares `natProtocol`, `protocolCode`, and `retryAfterSeconds` with `declare`. Plain optional class fields are created as `undefined` under ES2022 class-field semantics, which would break the `exactOptionalPropertyTypes` meaning of absent. With `declare` they exist only when given.
 - `createMappingId` takes a `MappingIdParts` object and produces `natProtocol/gatewayAddress/protocol/externalPort`, for example `pcp/192.168.1.1/TCP/8080`. The gateway address is lower-cased so IPv6 case differences do not change the id. This format is persisted by `MappingMemento`, so changing it needs a migration.
 - The `expectTypeOf` checks do nothing at runtime. They are enforced by `npm run typecheck`, which covers `test/`, so run that alongside `npm test`.
 - `FakeUdpSocket` rejects sends after `close()`, and `FakeNetworkTransport` rejects an HTTP request that has no scripted response. Both are deliberate so later tests notice use-after-close and missing scripts.

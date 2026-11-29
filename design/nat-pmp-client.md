@@ -234,7 +234,7 @@ export function epochObservationOf(mapping: PortMapping): EpochObservation | und
 export function detectGatewayReset(previous: EpochObservation, current: EpochObservation): boolean;
 ```
 
-`detectGatewayReset` returns true when the epoch went backwards, or advanced noticeably less than the local clock did over the same interval, following RFC 6886 section 3.6. `epochObservationOf` reads `protocolData.gatewayEpochSeconds` and `createdAtMs` back from a stored mapping, so `PortManager` can compare any two observations of the same gateway, including across a restart. The exact tolerance constants must be taken from the RFC text (see "Items to verify").
+`detectGatewayReset` returns true when the epoch went backwards, or advanced noticeably less than the local clock did over the same interval, following RFC 6886 section 3.6. `epochObservationOf` reads `protocolData.gatewayEpochSeconds` and `createdAtMs` back from a stored mapping, so `PortManager` can compare any two observations of the same gateway, including across a restart.
 
 ## Module layout
 
