@@ -21,6 +21,13 @@ A modular TypeScript library for managing NAT port mappings across PCP, NAT-PMP,
 - Keep documentation for a feature in a single document. Only create a new document for a new feature
 - Run `npm test` (unit tests) on every iteration. Do not run the full suite or any e2e suite unless asked, because the owner runs those locally
 - There are no existing consumers, so do not preserve compatibility with prior versions
+- Do all development on `develop`. The owner merges `develop` to `main` when cutting releases
+- Commit and push to `develop` as each round completes. Commits are authored as Frank J. Edwards <TheFloridaGuy@icloud.com> (set in the repo git config), with the Claude co-author trailer
+
+## Package facts
+
+- License is GPL-3.0-or-later. Author is Frank J. Edwards
+- The `@azhrei` npm scope is a placeholder: the owner has no scope yet and may rename before first publish
 
 ## Toolchain decisions
 
