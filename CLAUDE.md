@@ -1,0 +1,33 @@
+# node-port-mapper: working notes for Claude
+
+Repo: github.com/Azhrei/node-port-mapper (default branch `develop`). npm package: `@azhrei/node-port-mapper`.
+
+A modular TypeScript library for managing NAT port mappings across PCP, NAT-PMP, and UPnP. Strict dependency injection for testability, and a Memento pattern for crash recovery.
+
+## Directory structure (always follow)
+
+- `src/` library source. Public entry point is `src/index.ts`. Build output goes to `dist/` (gitignored)
+- `test/` Vitest unit tests (`*.test.ts`) and shared test doubles
+- `design/` all design documents. One document per feature, including its UML diagrams
+- `README.md` how to use the API (not design material)
+- `CLAUDE.md` this file. Project notes for Claude live at the top level
+
+## Rules
+
+- Before building new code, refresh existing code from the GitHub repo
+- Follow best practices for code generation, design, and formatting (Prettier and ESLint are configured)
+- Keep `design/` up to date, including UML diagrams. Use Mermaid, and never use semicolons or apostrophes in Mermaid diagrams
+- Design a new feature in a document for the owner to review before building it, unless the owner explicitly overrides this
+- Keep documentation for a feature in a single document. Only create a new document for a new feature
+- Run `npm test` (unit tests) on every iteration. Do not run the full suite or any e2e suite unless asked, because the owner runs those locally
+- There are no existing consumers, so do not preserve compatibility with prior versions
+
+## Toolchain decisions
+
+- ESM only, Node 20 or newer, TypeScript with `NodeNext` module resolution. Relative imports in `src/` and `test/` use the `.js` extension
+- Vitest 4 (not 5, which needs Node 22 or newer) and TypeScript 6 (typescript-eslint does not yet support 7)
+- Install dev dependencies with `--legacy-peer-deps` when adding Vitest-related packages, because npm 10 hits an arborist bug resolving Vitest peers. `npm ci` works normally from the lockfile
+
+## Commands
+
+`npm test`, `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run build`. `prepublishOnly` runs all of them.

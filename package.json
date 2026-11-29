@@ -1,0 +1,66 @@
+{
+  "name": "@azhrei/node-port-mapper",
+  "version": "0.0.0",
+  "description": "A modular TypeScript library for managing NAT port mappings across PCP, NAT-PMP, and UPnP.",
+  "keywords": [
+    "nat",
+    "port-mapping",
+    "pcp",
+    "nat-pmp",
+    "upnp",
+    "networking"
+  ],
+  "homepage": "https://github.com/Azhrei/node-port-mapper#readme",
+  "bugs": {
+    "url": "https://github.com/Azhrei/node-port-mapper/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Azhrei/node-port-mapper.git"
+  },
+  "author": "Frank J. Edwards",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prepublishOnly": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^20.19.43",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
+    "prettier": "^3.10.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^4.1.12"
+  }
+}

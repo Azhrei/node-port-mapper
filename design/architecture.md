@@ -1,0 +1,60 @@
+# Architecture overview
+
+Status: planned. Nothing in this document is implemented yet. Each component below gets its own feature design document in this directory before it is built.
+
+## Goals
+
+A modern, modular TypeScript library for managing NAT port mappings across PCP, NAT-PMP, and UPnP. Strict dependency injection keeps every component testable. A Memento pattern allows recovery after a crash.
+
+## Components
+
+- **PortManager**: orchestrates probing, mapping, renewal, and recovery across network interfaces.
+- **ProtocolClient**: standard interface implemented by `PCPClient`, `NATPMPClient`, and `UPnPClient`.
+- **NetworkTransport**: abstract network layer (UDP and TCP) so unit tests can mock all I/O.
+- **MappingMemento**: persistent state snapshot that lets a restarted process reconcile ownership of mappings it created before the crash.
+
+## Component diagram
+
+```mermaid
+classDiagram
+    class PortManager {
+        probe()
+        map()
+        renew()
+        recover()
+    }
+    class ProtocolClient {
+        <<interface>>
+    }
+    class PCPClient
+    class NATPMPClient
+    class UPnPClient
+    class NetworkTransport {
+        <<interface>>
+    }
+    class MappingMemento {
+        instanceId
+        timestamp
+        mappings
+    }
+
+    PortManager --> ProtocolClient : selects and uses
+    PortManager --> MappingMemento : saves and restores
+    PCPClient ..|> ProtocolClient
+    NATPMPClient ..|> ProtocolClient
+    UPnPClient ..|> ProtocolClient
+    PCPClient --> NetworkTransport : injected
+    NATPMPClient --> NetworkTransport : injected
+    UPnPClient --> NetworkTransport : injected
+```
+
+## Planned feature documents
+
+| Feature                                     | Document                   | Status  |
+| ------------------------------------------- | -------------------------- | ------- |
+| Packaging and tooling                       | `packaging-and-tooling.md` | Built   |
+| Core types, errors, transport, protocol API | not yet written            | Planned |
+| NAT-PMP client                              | not yet written            | Planned |
+| PCP client                                  | not yet written            | Planned |
+| UPnP client                                 | not yet written            | Planned |
+| PortManager and MappingMemento              | not yet written            | Planned |
