@@ -1,3 +1,30 @@
 // Public entry point for @azhrei/node-port-mapper.
-// Features are exported from here as they are built. See design/ for planned components.
-export {};
+// Everything a consumer needs is exported from here. See design/ for the planned components.
+
+export type { GatewayTarget } from './types/gateway.js';
+export type {
+  MappingRequest,
+  NatProtocol,
+  PortMapping,
+  TransportProtocol,
+} from './types/mapping.js';
+export type { MappingIdParts } from './types/mapping-id.js';
+export { createMappingId } from './types/mapping-id.js';
+export { validateMappingRequest } from './types/validation.js';
+
+export type { PortMappingErrorOptions } from './errors/port-mapping-error.js';
+export { PortMappingError, PortMappingErrorCode } from './errors/port-mapping-error.js';
+
+export type {
+  HttpRequest,
+  HttpResponse,
+  NetworkTransport,
+  UdpMessage,
+  UdpSocket,
+  UdpSocketOptions,
+} from './network/transport.js';
+
+export type { CallOptions, ProtocolClient } from './protocols/protocol-client.js';
+
+export type { Clock } from './time/clock.js';
+export { systemClock } from './time/clock.js';

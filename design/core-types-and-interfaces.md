@@ -1,6 +1,6 @@
 # Core types, errors, and interfaces
 
-Status: **draft for owner review. No code has been written for this feature.**
+Status: **approved by the owner and built.** All eight decisions below were approved as recommended.
 
 This is the foundation every later feature builds on: the data types that describe a mapping, the error model, the injected network and clock abstractions, and the `ProtocolClient` contract that `NATPMPClient`, `PCPClient`, and `UPnPClient` will implement. Getting these right first keeps the three protocol clients and `PortManager` consistent.
 
@@ -13,7 +13,7 @@ This is the foundation every later feature builds on: the data types that descri
 
 ## Non-goals
 
-- Real Node implementations of the transport (`node:dgram`, `node:http`). These are a separate feature because they need the owner-run e2e tests.
+- The real, working transport: the code that uses `node:dgram` and `node:http` to actually send packets. This feature defines only the `NetworkTransport` interface and fakes for tests. That keeps everything here fully provable with `npm test`, because unit tests with fakes cannot show that real sockets work. The real transport is the one piece that talks to a real network, so it is verified by integration and end-to-end tests that the owner runs locally (this project does not run those tests in the build session). It is therefore its own feature, listed in `architecture.md`.
 - Wire formats, retry schedules, and result-code translation. Each belongs to its protocol feature.
 - `PortManager` behavior and the `MappingMemento` store. These are a separate feature, though `PortMapping` is designed to be stored by it.
 
@@ -320,7 +320,7 @@ Run with `npm test` (unit only):
 - The test doubles themselves: the fake socket records sends and delivers pushed messages to listeners and honors the unsubscribe function, the fake clock advances only when told, and the fake transport returns scripted HTTP responses in order. They are test infrastructure for every later feature, so they are worth testing once.
 - The existing `packaging.test.ts` keeps guarding the publishing metadata.
 
-## Decisions for review
+## Decisions (all approved as recommended)
 
 1. **Single `NetworkTransport` facade with `openUdpSocket` and `httpRequest`**, as above, versus separate UDP and HTTP injection points. Recommended: the facade, since it keeps one constructor argument per client and matches the architecture document.
 2. **Plain-data HTTP types instead of `fetch` types.** Recommended, for local-interface binding and no DOM lib.
@@ -331,6 +331,15 @@ Run with `npm test` (unit only):
 7. **Should the test doubles be published** under a subpath such as `@azhrei/node-port-mapper/testing`, so library consumers can unit test code that uses `PortManager`? Recommended: not yet. Decide when `PortManager` exists and its consumer-facing shape is known.
 8. **IPv6.** All addresses are strings and nothing here blocks IPv6, but PCP and NAT-PMP behavior over IPv6 differs (PCP supports it, NAT-PMP is IPv4 only). Recommended: keep the types address-family neutral, and let each protocol feature state what it supports.
 
+## Implementation notes
+
+Details settled while building that the design above did not spell out:
+
+- `PortMappingError` declares `natProtocol` and `protocolCode` with `declare`. Plain optional class fields are created as `undefined` under ES2022 class-field semantics, which would break the `exactOptionalPropertyTypes` meaning of absent. With `declare` they exist only when given.
+- `createMappingId` takes a `MappingIdParts` object and produces `natProtocol/gatewayAddress/protocol/externalPort`, for example `pcp/192.168.1.1/TCP/8080`. The gateway address is lower-cased so IPv6 case differences do not change the id. This format is persisted by `MappingMemento`, so changing it needs a migration.
+- The `expectTypeOf` checks do nothing at runtime. They are enforced by `npm run typecheck`, which covers `test/`, so run that alongside `npm test`.
+- `FakeUdpSocket` rejects sends after `close()`, and `FakeNetworkTransport` rejects an HTTP request that has no scripted response. Both are deliberate so later tests notice use-after-close and missing scripts.
+
 ## Out of scope and next features
 
-After approval, the build order stays as listed in `architecture.md`: core types and interfaces (this feature), then the Node transport implementation, then NAT-PMP, PCP, UPnP, and `PortManager` with `MappingMemento`. The Node transport implementation is not yet listed there and will be added.
+The remaining features are tracked in `architecture.md`: a CI workflow, the Node transport implementation, NAT-PMP, PCP, UPnP, and `PortManager` with `MappingMemento`.

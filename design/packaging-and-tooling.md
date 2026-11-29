@@ -16,7 +16,7 @@ Make the repository a publishable npm module with a reproducible build, strict t
 | Language level  | TypeScript 6, target ES2022, `NodeNext` resolution                   | typescript-eslint does not yet support TypeScript 7                                                                          |
 | Test runner     | Vitest 4                                                             | Vitest 5 requires Node 22 or newer, which would stop tests running on the Node 20 minimum                                    |
 | Lint and format | ESLint 10 with typescript-eslint strict type-checked rules, Prettier | Strict rules catch async and unsafe-type mistakes early                                                                      |
-| License         | `GPL-3.0-or-later`                                                   | The `LICENSE` file is GPL 3. Owner to confirm whether `-only` is wanted instead                                              |
+| License         | `GPL-3.0-or-later`                                                   | The `LICENSE` file is GPL 3. Confirmed by the owner as GPL 3.0 or later                                                      |
 
 ## Layout
 
@@ -72,9 +72,10 @@ Published tarball contents are controlled by the `files` whitelist: `dist`, `REA
 2. Set a real version, then run `npm publish`. `prepublishOnly` runs the checks and the build.
 3. Optionally inspect first with `npm pack --dry-run`.
 
-## Open items
+## Open items and resolutions
 
-- The `@azhrei` scope is a placeholder. Register an npm user or organization scope (or rename the package) before the first publish.
-- Confirm `GPL-3.0-or-later` versus `GPL-3.0-only`.
-- A CI workflow (and npm provenance via OIDC) is not part of this feature. Raise it as its own feature if wanted.
-- Dev dependency installs need `--legacy-peer-deps` for Vitest because of an npm 10 resolver bug. `npm ci` is unaffected.
+- **Scope name:** deferred by the owner. `@azhrei` stays a placeholder. Register an npm scope or rename the package before the first publish.
+- **License:** confirmed as `GPL-3.0-or-later`.
+- **Author:** `Frank J. Edwards`, set in `package.json`.
+- **CI workflow:** wanted by the owner. It is not part of this feature and is tracked as its own planned feature in `architecture.md`, together with npm provenance via OIDC.
+- **Dev dependency installs** need `--legacy-peer-deps` for Vitest because of an npm 10 resolver bug. `npm ci` is unaffected. Confirmed by the owner.

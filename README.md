@@ -17,7 +17,42 @@ npm install @azhrei/node-port-mapper
 
 ## Usage
 
-API documentation will be added here as each feature is built.
+The protocol clients and `PortManager` are not built yet. What is available today is the shared vocabulary they will use. Full details are in [`design/core-types-and-interfaces.md`](design/core-types-and-interfaces.md).
+
+```ts
+import {
+  PortMappingError,
+  PortMappingErrorCode,
+  createMappingId,
+  validateMappingRequest,
+  type MappingRequest,
+  type PortMapping,
+} from '@azhrei/node-port-mapper';
+
+const request: MappingRequest = { internalPort: 8080, protocol: 'TCP', lifetimeSeconds: 3600 };
+
+try {
+  validateMappingRequest(request);
+} catch (error) {
+  if (error instanceof PortMappingError && error.code === PortMappingErrorCode.INVALID_ARGUMENT) {
+    // fix the request
+  }
+}
+
+createMappingId({
+  natProtocol: 'pcp',
+  gatewayAddress: '192.168.1.1',
+  protocol: 'TCP',
+  externalPort: 8080,
+}); // 'pcp/192.168.1.1/TCP/8080'
+```
+
+Exports:
+
+- **Types:** `PortMapping`, `MappingRequest`, `GatewayTarget`, `NatProtocol`, `TransportProtocol`. A `PortMapping` is plain data that survives `JSON.stringify` and `JSON.parse`.
+- **Errors:** `PortMappingError` with a stable `code` from `PortMappingErrorCode`.
+- **Interfaces for dependency injection:** `ProtocolClient`, `NetworkTransport`, `UdpSocket`, and `Clock` (with a `systemClock` default).
+- **Helpers:** `createMappingId` and `validateMappingRequest`.
 
 ## Development
 

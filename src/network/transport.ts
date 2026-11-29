@@ -1,0 +1,44 @@
+export interface UdpMessage {
+  readonly data: Uint8Array;
+  /** Source address of the datagram. */
+  readonly address: string;
+  /** Source port of the datagram. */
+  readonly port: number;
+}
+
+export interface UdpSocketOptions {
+  /** Bind to this interface address. */
+  readonly localAddress: string;
+  /** Omitted means an ephemeral port. */
+  readonly localPort?: number;
+}
+
+/** A bound UDP socket. Whoever opened it must close it. */
+export interface UdpSocket {
+  send(data: Uint8Array, port: number, address: string): Promise<void>;
+  /** Returns a function that removes the listener. */
+  onMessage(listener: (message: UdpMessage) => void): () => void;
+  close(): void;
+}
+
+export interface HttpRequest {
+  readonly method: 'GET' | 'POST';
+  readonly url: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly body?: string;
+  /** Source interface address, for multihomed hosts. */
+  readonly localAddress?: string;
+  readonly signal?: AbortSignal;
+}
+
+export interface HttpResponse {
+  readonly status: number;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: string;
+}
+
+/** All network I/O a protocol client may perform. Injected so tests can fake it. */
+export interface NetworkTransport {
+  openUdpSocket(options: UdpSocketOptions): Promise<UdpSocket>;
+  httpRequest(request: HttpRequest): Promise<HttpResponse>;
+}
