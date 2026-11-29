@@ -9,10 +9,12 @@ import {
   systemClock,
   systemRandomSource,
   systemScheduler,
+  UpnpClient,
   type UdpMessage,
 } from '../src/index.js';
 import { mapReply, publicAddressReply } from './doubles/nat-pmp-packets.js';
 import { announceReply, mapReply as pcpMapReply, mapped } from './doubles/pcp-packets.js';
+import { WAN_IP_2, igd2Description, searchResponse, soapOk } from './doubles/upnp-fixtures.js';
 
 // These tests use real sockets, but only on 127.0.0.1, so they need no external network.
 
@@ -327,5 +329,69 @@ describe('PcpClient over the real transport', () => {
     expect(lastRequest?.slice(24, 36)).toEqual(
       Array.from(Buffer.from(mapping.protocolData?.['nonce'] ?? '', 'hex')),
     );
+  });
+});
+
+describe('UpnpClient over the real transport', () => {
+  it('discovers, maps, renews, lists, and removes against a loopback gateway', async () => {
+    const actions: string[] = [];
+    const baseUrl = await startHttpServer((request, response, body) => {
+      if (request.method === 'GET') {
+        response.writeHead(200, { 'Content-Type': 'text/xml' });
+        response.end(igd2Description('/ctl/IPConn'));
+        return;
+      }
+      const action =
+        (request.headers['soapaction'] as string).replace(/"/g, '').split('#')[1] ?? '';
+      actions.push(action);
+      const port = /<NewExternalPort>(\d+)<\/NewExternalPort>/.exec(body)?.[1] ?? '0';
+      const values: Record<string, string> =
+        action === 'GetExternalIPAddress'
+          ? { NewExternalIPAddress: '203.0.113.7' }
+          : action === 'AddAnyPortMapping'
+            ? { NewReservedPort: port }
+            : {};
+      response.writeHead(200, { 'Content-Type': 'text/xml' });
+      response.end(soapOk(WAN_IP_2, action, values));
+    });
+    const ssdpPort = await startUdpServer((data, reply) => {
+      if (data.toString('utf8').startsWith('M-SEARCH')) {
+        reply(searchResponse({ location: `${baseUrl}/rootDesc.xml` }));
+      }
+    });
+    const client = new UpnpClient({
+      transport: new NodeNetworkTransport(),
+      clock: systemClock,
+      scheduler: systemScheduler,
+      random: systemRandomSource,
+      ssdpPort,
+    });
+    const target = { interfaceAddress: LOOPBACK, gatewayAddress: LOOPBACK };
+
+    expect(await client.probe(target)).toBe(true);
+    const mapping = await client.addMapping(target, {
+      internalPort: 8080,
+      externalPort: 8080,
+      protocol: 'TCP',
+      lifetimeSeconds: 600,
+      description: 'loopback',
+    });
+    expect(mapping).toMatchObject({
+      natProtocol: 'upnp',
+      externalPort: 8080,
+      externalAddress: '203.0.113.7',
+      lifetimeSeconds: 600,
+    });
+
+    const renewed = await client.renewMapping(mapping);
+    expect(renewed.externalPort).toBe(8080);
+    await client.removeMapping(renewed);
+
+    expect(actions).toEqual([
+      'AddPortMapping',
+      'GetExternalIPAddress',
+      'AddPortMapping',
+      'DeletePortMapping',
+    ]);
   });
 });

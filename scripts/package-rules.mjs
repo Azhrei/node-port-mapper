@@ -24,6 +24,7 @@ export const REQUIRED_EXPORTS = [
   'systemClock',
   'systemRandomSource',
   'systemScheduler',
+  'UpnpClient',
   'validateMappingRequest',
 ];
 

@@ -47,3 +47,6 @@ export { systemRandomSource } from './random/random-source.js';
 export type { PcpClientOptions } from './protocols/pcp/pcp-client.js';
 export { PcpClient } from './protocols/pcp/pcp-client.js';
 export { detectPcpServerReset } from './protocols/pcp/server-reset.js';
+
+export type { UpnpClientOptions } from './protocols/upnp/upnp-client.js';
+export { UpnpClient } from './protocols/upnp/upnp-client.js';

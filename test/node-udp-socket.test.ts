@@ -34,6 +34,49 @@ describe('NodeNetworkTransport.openUdpSocket', () => {
     expect(api.socketTypes).toEqual(['udp6']);
   });
 
+  it('selects the multicast interface and time to live after binding when multicastTtl is given', async () => {
+    const { api, transport } = setup();
+
+    await transport.openUdpSocket({ localAddress: '192.168.1.20', multicastTtl: 2 });
+
+    expect(api.sockets[0]?.multicastInterface).toBe('192.168.1.20');
+    expect(api.sockets[0]?.multicastTtl).toBe(2);
+  });
+
+  it('leaves multicast alone when multicastTtl is omitted', async () => {
+    const { api, transport } = setup();
+
+    await transport.openUdpSocket({ localAddress: '192.168.1.20' });
+
+    expect(api.sockets[0]?.multicastInterface).toBeUndefined();
+    expect(api.sockets[0]?.multicastTtl).toBeUndefined();
+  });
+
+  it.each([0, 256, 1.5, Number.NaN])(
+    'rejects multicastTtl %s before creating a socket',
+    async (ttl) => {
+      const { api, transport } = setup();
+
+      await expect(
+        transport.openUdpSocket({ localAddress: '192.168.1.20', multicastTtl: ttl }),
+      ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+      expect(api.sockets).toHaveLength(0);
+    },
+  );
+
+  it('fails with NETWORK_ERROR and closes the socket when the multicast interface cannot be set', async () => {
+    const { api, transport } = setup();
+    const cause = new Error('ENODEV');
+    api.onCreateSocket = (socket) => {
+      socket.multicastThrows = cause;
+    };
+
+    await expect(
+      transport.openUdpSocket({ localAddress: '192.168.1.20', multicastTtl: 2 }),
+    ).rejects.toMatchObject({ code: 'NETWORK_ERROR', cause });
+    expect(api.sockets[0]?.closeCalls).toBe(1);
+  });
+
   it('rejects an address that is not an IP address before creating a socket', async () => {
     const { api, transport } = setup();
 

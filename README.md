@@ -17,7 +17,7 @@ npm install @azhrei/node-port-mapper
 
 ## Usage
 
-`NatPmpClient`, `PcpClient`, and the real network transport are available. UPnP and `PortManager` are not built yet. Full details are in [`design/core-types-and-interfaces.md`](design/core-types-and-interfaces.md).
+`NatPmpClient`, `PcpClient`, `UpnpClient`, and the real network transport are available. `PortManager` is not built yet. Full details are in [`design/core-types-and-interfaces.md`](design/core-types-and-interfaces.md).
 
 ```ts
 import {
@@ -87,7 +87,20 @@ const pcp = new PcpClient({
 });
 ```
 
-To try it against your own router from a checkout, run `npm run build` and then `node scripts/try-nat-pmp.mjs <interface-address> <gateway-address>`, or `scripts/try-pcp.mjs` for PCP. It only reads unless you add `--add`, which creates a short-lived mapping and removes it again.
+UPnP discovers the gateway itself (unicast and multicast SSDP), so it needs no gateway port. It supports IPv4 only. It keeps a small in-memory cache of the control endpoint per gateway, and it also offers `listMappings(target)`, which lists the mappings this machine holds on the router:
+
+```ts
+import { UpnpClient } from '@azhrei/node-port-mapper';
+
+const upnp = new UpnpClient({
+  transport: new NodeNetworkTransport(),
+  clock: systemClock,
+  scheduler: systemScheduler,
+  random: systemRandomSource,
+});
+```
+
+To try it against your own router from a checkout, run `npm run build` and then `node scripts/try-nat-pmp.mjs <interface-address> <gateway-address>`, `scripts/try-pcp.mjs` for PCP, or `scripts/try-upnp.mjs` for UPnP. It only reads unless you add `--add`, which creates a short-lived mapping and removes it again.
 
 Exports:
 
@@ -97,6 +110,7 @@ Exports:
 - **Transport:** `NodeNetworkTransport` implements `NetworkTransport` with `node:dgram` and `node:http`. It binds UDP sockets to a chosen interface and turns every failure into a `PortMappingError`.
 - **NAT-PMP:** `NatPmpClient`, `NatPmpClientOptions`, `RetryPolicy`, and the reset helpers `detectGatewayReset` and `epochObservationOf`.
 - **PCP:** `PcpClient`, `PcpClientOptions`, `RandomSource` with `systemRandomSource`, and `detectPcpServerReset`. `RetryPolicy` gains `maxDelayMs` and `jitter`, and `PortMappingError` gains `retryAfterSeconds`.
+- **UPnP:** `UpnpClient` and `UpnpClientOptions`. `UdpSocketOptions` gains `multicastTtl`.
 - **Helpers:** `createMappingId` and `validateMappingRequest`.
 
 ## Development

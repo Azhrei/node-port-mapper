@@ -16,7 +16,7 @@ This feature adds the real implementation of `NetworkTransport` on top of `node:
 ## Non-goals
 
 - Finding the default gateway address or the local interface address. Node has no portable API for the gateway. This is a separate decision, deferred to the `PortManager` design (see decision 6).
-- Multicast, which UPnP discovery (SSDP) and NAT-PMP or PCP announcements need. It will be added to `UdpSocketOptions` by the UPnP design, where its exact needs are known.
+- Multicast, which UPnP discovery (SSDP) and NAT-PMP or PCP announcements need. Sending multicast was added to `UdpSocketOptions` as `multicastTtl` by the UPnP design. Joining a group is still not supported, because nothing needs it.
 - HTTPS, redirects, cookies, proxies, and connection reuse. UPnP control uses plain HTTP on the local network.
 - Running owner-side tests against a real router in CI.
 
@@ -64,7 +64,7 @@ classDiagram
 ### UDP: `openUdpSocket`
 
 1. The socket type is `udp6` if `localAddress` is an IPv6 address, otherwise `udp4`. A value that is not an IP address rejects with `INVALID_ARGUMENT` before anything is opened.
-2. The socket binds to `localAddress` and `localPort ?? 0`. The promise resolves after the `listening` event and rejects with `NETWORK_ERROR` (cause kept) if binding fails. A failed bind closes the socket.
+2. The socket binds to `localAddress` and `localPort ?? 0`. If `multicastTtl` is set (an integer from 1 to 255, otherwise `INVALID_ARGUMENT`), the socket then calls `setMulticastInterface(localAddress)` and `setMulticastTTL(multicastTtl)`. No group is joined. The promise resolves after the `listening` event and rejects with `NETWORK_ERROR` (cause kept) if binding or the multicast setup fails. A failed setup closes the socket.
 3. A permanent `error` listener is attached at once. An error after binding is remembered as the socket failure. The next `send` rejects with it, and listeners are not called. The process does not crash.
 4. `send(data, port, address)` copies nothing and resolves when the OS accepts the datagram. It rejects with `NETWORK_ERROR` if the socket is closed or failed, or if the send fails.
 5. `onMessage` registers a listener for the `message` event. Each datagram is delivered as a `UdpMessage` with a copy of the bytes (Node reuses buffers), the source address, and the source port. The returned function removes the listener.

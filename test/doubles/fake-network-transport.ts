@@ -14,6 +14,11 @@ export class FakeNetworkTransport implements NetworkTransport {
   readonly httpRequests: HttpRequest[] = [];
   /** Installed as `onSend` on every socket opened afterwards. Use it to script a gateway. */
   onUdpSend: ((datagram: SentDatagram, socket: FakeUdpSocket) => void) | undefined;
+  /**
+   * Answers every HTTP request when set, ahead of the queue. Return `undefined` to fall
+   * through to the queue.
+   */
+  httpHandler: ((request: HttpRequest) => HttpResponse | Error | undefined) | undefined;
   private openFailure: Error | undefined;
   private readonly httpScript: (HttpResponse | Error)[] = [];
 
@@ -42,7 +47,7 @@ export class FakeNetworkTransport implements NetworkTransport {
 
   httpRequest(request: HttpRequest): Promise<HttpResponse> {
     this.httpRequests.push(request);
-    const next = this.httpScript.shift();
+    const next = this.httpHandler?.(request) ?? this.httpScript.shift();
     if (next === undefined) {
       return Promise.reject(
         new Error(`no scripted HTTP response for ${request.method} ${request.url}`),

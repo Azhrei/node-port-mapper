@@ -68,5 +68,5 @@ classDiagram
 | Node network transport (dgram and http)     | `node-network-transport.md`    | Built                              |
 | NAT-PMP client                              | `nat-pmp-client.md`            | Built                              |
 | PCP client                                  | `pcp-client.md`                | Built                              |
-| UPnP client                                 | `upnp-client.md`               | Design in review                   |
+| UPnP client                                 | `upnp-client.md`               | Built                              |
 | PortManager and MappingMemento              | `port-manager.md`              | Design in review                   |

@@ -22,6 +22,21 @@ export class FakeDgramSocket extends EventEmitter {
   sendThrows: Error | undefined;
   /** Make `bind` throw synchronously. */
   bindThrows: Error | undefined;
+  /** Make `setMulticastInterface` throw. */
+  multicastThrows: Error | undefined;
+  multicastInterface: string | undefined;
+  multicastTtl: number | undefined;
+
+  setMulticastInterface(address: string): void {
+    if (this.multicastThrows !== undefined) {
+      throw this.multicastThrows;
+    }
+    this.multicastInterface = address;
+  }
+
+  setMulticastTTL(ttl: number): void {
+    this.multicastTtl = ttl;
+  }
 
   bind(port: number, address: string): void {
     if (this.bindThrows !== undefined) {

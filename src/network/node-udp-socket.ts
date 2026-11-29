@@ -47,6 +47,14 @@ export class NodeUdpSocket implements UdpSocket {
       );
     }
 
+    const ttl = options.multicastTtl;
+    if (ttl !== undefined && (!Number.isInteger(ttl) || ttl < 1 || ttl > 255)) {
+      throw new PortMappingError(
+        PortMappingErrorCode.INVALID_ARGUMENT,
+        `multicastTtl must be an integer from 1 to 255, got ${String(ttl)}`,
+      );
+    }
+
     let socket: Socket;
     try {
       socket = api.createSocket(type);
@@ -64,6 +72,15 @@ export class NodeUdpSocket implements UdpSocket {
       };
       const onListening = (): void => {
         socket.removeListener('error', onError);
+        if (ttl !== undefined) {
+          try {
+            socket.setMulticastInterface(options.localAddress);
+            socket.setMulticastTTL(ttl);
+          } catch (error) {
+            onError(error instanceof Error ? error : new Error(String(error)));
+            return;
+          }
+        }
         resolve(new NodeUdpSocket(socket));
       };
       socket.once('error', onError);

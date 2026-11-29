@@ -1,6 +1,6 @@
 # UPnP client
 
-Status: **draft for owner review. No code has been written for this feature.** Checked against UDA 1.1, WANIPConnection v1 and v2, WANPPPConnection v1 and IGD v2 (see the verification section at the end).
+Status: **Built.** Decisions 1 to 10 were approved as recommended, with decision 8 answered below. Checked against UDA 1.1, WANIPConnection v1 and v2, WANPPPConnection v1 and IGD v2 (see the verification section at the end).
 
 This feature adds `UpnpClient`, an implementation of `ProtocolClient` for the UPnP Internet Gateway Device (IGD) protocols. Unlike NAT-PMP and PCP, UPnP is a stack: SSDP discovery over UDP, a device description fetched over HTTP, and SOAP control requests over HTTP. It is the most widely deployed of the three and the least uniform, because many routers deviate from the specification. Most of this design is about being strict about what is safe and tolerant about what routers actually do.
 
@@ -179,7 +179,7 @@ Responses are accepted only from the gateway address, and only if `ST` names an 
 
 ### Transport change
 
-`UdpSocketOptions` gains an optional `multicastTtl`. When it is present, the Node transport calls `setMulticastInterface(localAddress)` and `setMulticastTTL(multicastTtl)` after binding. No group membership is joined, because the answers are unicast to the socket. UPnP specifies a TTL of 2 for SSDP. `FakeNetworkTransport` already records socket options, so tests can assert it. `design/core-types-and-interfaces.md` and `design/node-network-transport.md` are updated to match.
+`UdpSocketOptions` gains an optional `multicastTtl`. When it is present, the Node transport calls `setMulticastInterface(localAddress)` and `setMulticastTTL(multicastTtl)` after binding. No group membership is joined, because the answers are unicast to the socket. UPnP specifies a TTL of 2 for SSDP. If the multicast setup fails (for example no multicast route on the interface), discovery falls back to a plain socket and unicast only, rather than failing. `FakeNetworkTransport` records socket options, so tests can assert it. `design/core-types-and-interfaces.md` and `design/node-network-transport.md` are updated to match.
 
 ## Behavior (`src/protocols/upnp/`)
 
@@ -215,7 +215,7 @@ Renewal repeats `AddPortMapping` with the mapping's own values, using the endpoi
 
 ### `listMappings`
 
-Calls `GetGenericPortMappingEntry` with indexes 0, 1, 2, and so on until the router answers 713 or the limit of 256 entries is reached. Only entries whose internal client equals the target interface address are returned, converted to `PortMapping` values with `description` set. The lease duration in an entry is the time remaining, so `expiresAtMs` is the current time plus it, and 0 means a static mapping (`leaseMode` permanent). A 606 means the gateway restricts what this client may read, and fails the call with `PERMISSION_DENIED`. This is the tool for finding mappings left by a crashed process.
+Calls `GetGenericPortMappingEntry` with indexes 0, 1, 2, and so on until the router answers 713 or the limit of 256 entries is reached. Only entries whose internal client equals the target interface address are returned, converted to `PortMapping` values with `description` set. The lease duration in an entry is the time remaining, so `expiresAtMs` is the current time plus it, and 0 means a static mapping (`leaseMode` permanent). A static mapping is returned with `lifetimeSeconds` 0 and `expiresAtMs` equal to `Number.MAX_SAFE_INTEGER`, so it never looks expired. A 606 means the gateway restricts what this client may read, and fails the call with `PERMISSION_DENIED`. This is the tool for finding mappings left by a crashed process.
 
 ## New shared pieces
 
@@ -267,9 +267,23 @@ All with `npm test`, using the fake transport, `FakeClock`, and `FakeRandomSourc
 5. **Per-gateway endpoint cache** in the client, in memory only. Recommended. It makes `UpnpClient` the one stateful client, which is called out in its documentation.
 6. **Workaround policy** for 718, 724, and 725 as in the table, each at most once, and `leaseMode` recorded in `protocolData`. Recommended.
 7. **`listMappings` filters to the target interface address** and is capped at 256 entries. Recommended.
-8. **IGD only, IPv4 only.** IPv6 pinholes are a later feature. Recommended.
+8. **IGD only, IPv4 only in this build.** IPv6 pinholes are an additive later feature, designed for below. Approved, and the owner asked for the extension to need no rewrite of existing code or specifications.
 9. **Description text:** mappings are created with the caller's `description`, or `node-port-mapper` when none is given, so orphans are recognizable in a router page. Recommended.
 10. **Lease handling:** always request a lease of 1 to 604800 seconds, never 0 except for the 725 workaround, because version 2 rewrites 0 to 604800. Recommended.
+
+## IPv6 pinhole extension (not built)
+
+Effort: moderate, about one more client class and its tests, and it needs the `WANIPv6FirewallControl:1` specification, which has not been supplied yet. IPv6 has no NAT, so the feature opens a firewall pinhole to a host that already has a global address, using `AddPinhole`, `UpdatePinhole`, `DeletePinhole`, `GetOutboundPinholeTimeout`, and `CheckPinholeWorking` on a separate service of the IGD version 2 device. The action details above are from memory of the standard and are not to be relied on until the specification is checked.
+
+Nothing built so far needs to change:
+
+- `xml.ts`, `ssdp.ts`, `soap.ts`, and `error-codes.ts` are reused as they are, with the pinhole error codes added to the table.
+- `selectService` already takes a preferred service type list, so it can select the firewall service.
+- `ProtocolClient` is unchanged. A pinhole is a `PortMapping` with `natProtocol` `upnp`, the host global address as `externalAddress`, a distinct id prefix, and the pinhole `UniqueID` and a `kind` of `pinhole` in `protocolData`. `protocolData` is already an open record, and the memento stores it untouched.
+- The endpoint cache key gains the address family, which is internal to `UpnpClient`.
+- `PortManager` selects by gateway family, so an IPv6 target would route to the pinhole client without a change to the renewal logic.
+
+The one open question is whether it is a second class (`UpnpPinholeClient`) or a mode of `UpnpClient`. A second class is recommended, so each stays small. It gets its own design document when the specification arrives.
 
 ## Verification against the specifications
 

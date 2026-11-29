@@ -11,6 +11,11 @@ export interface UdpSocketOptions {
   readonly localAddress: string;
   /** Omitted means an ephemeral port. */
   readonly localPort?: number;
+  /**
+   * Allows sending multicast datagrams from this socket, out of the interface it is bound to,
+   * with this time to live (1 to 255). No group is joined. Omitted means no multicast sending.
+   */
+  readonly multicastTtl?: number;
 }
 
 /** A bound UDP socket. Whoever opened it must close it. */

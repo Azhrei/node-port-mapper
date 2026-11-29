@@ -196,6 +196,7 @@ export interface UdpMessage {
 export interface UdpSocketOptions {
   readonly localAddress: string; // bind to this interface address
   readonly localPort?: number; // omitted means ephemeral
+  readonly multicastTtl?: number; // 1 to 255. When set, outgoing multicast uses localAddress and this TTL
 }
 
 export interface UdpSocket {
