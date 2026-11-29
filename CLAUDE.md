@@ -17,6 +17,7 @@ A modular TypeScript library for managing NAT port mappings across PCP, NAT-PMP,
 - Before building new code, refresh existing code from the GitHub repo
 - Follow best practices for code generation, design, and formatting (Prettier and ESLint are configured)
 - Keep `design/` up to date, including UML diagrams. Use Mermaid, and never use semicolons or apostrophes in Mermaid diagrams
+- Render every Mermaid diagram before committing a design doc, and fix any parse error. Install `@mermaid-js/mermaid-cli` in a scratch directory outside the repo and run `mmdc` with a puppeteer config that sets `executablePath` to `/usr/bin/google-chrome` and the `--no-sandbox` args. A second colon inside an edge label (for example `node:dgram`) is a real parse error, commas in members are fine
 - Design a new feature in a document for the owner to review before building it, unless the owner explicitly overrides this
 - Keep documentation for a feature in a single document. Only create a new document for a new feature
 - Run `npm test` (unit tests) on every iteration. Do not run the full suite or any e2e suite unless asked, because the owner runs those locally

@@ -1,0 +1,279 @@
+# UPnP client
+
+Status: **draft for owner review. No code has been written for this feature.**
+
+This feature adds `UpnpClient`, an implementation of `ProtocolClient` for the UPnP Internet Gateway Device (IGD) protocols. Unlike NAT-PMP and PCP, UPnP is a stack: SSDP discovery over UDP, a device description fetched over HTTP, and SOAP control requests over HTTP. It is the most widely deployed of the three and the least uniform, because many routers deviate from the specification. Most of this design is about being strict about what is safe and tolerant about what routers actually do.
+
+## Goals
+
+- `probe`, `addMapping`, `renewMapping`, `removeMapping`, and `listMappings` over IPv4, for TCP and UDP.
+- Discover the gateway given its address, with no dependency on multicast working.
+- Support IGD version 1 (`WANIPConnection:1` and `WANPPPConnection:1`) and version 2 (`WANIPConnection:2`, which adds `AddAnyPortMapping`).
+- Work around the common router quirks (permanent leases only, same internal and external port required, port conflicts) instead of failing on them.
+- Parse XML with no runtime dependency, safely, since the input comes from the network.
+- Refuse to talk to any host other than the gateway, so a hostile description cannot redirect control requests.
+
+## Non-goals
+
+- IPv6 firewall pinholes (`WANIPv6FirewallControl`). That is a separate service with different actions and is left for a later feature.
+- Event subscriptions (GENA). Renewal is by polling, and the manager owns the schedule.
+- Discovering other devices or choosing among several gateways. The target names the gateway.
+- A general SOAP or UPnP library. Only the pieces IGD needs are built.
+
+## Protocol summary
+
+**1. Discovery (SSDP).** The client sends an `M-SEARCH` request as a UDP datagram:
+
+```
+M-SEARCH * HTTP/1.1
+HOST: 239.255.255.250:1900
+MAN: "ssdp:discover"
+MX: 2
+ST: urn:schemas-upnp-org:device:InternetGatewayDevice:2
+
+```
+
+Gateways answer with a unicast `HTTP/1.1 200 OK` whose `LOCATION` header gives the URL of the device description, plus `ST` and `USN`. Searching for version 2 and then version 1 covers both.
+
+**2. Description.** A `GET` of the `LOCATION` URL returns XML describing a tree: an `InternetGatewayDevice` containing a `WANDevice`, containing a `WANConnectionDevice`, containing services. The interesting service types are `urn:schemas-upnp-org:service:WANIPConnection:2`, `WANIPConnection:1`, and `WANPPPConnection:1`, each with a `controlURL` (relative to the description URL or its `URLBase`).
+
+**3. Control (SOAP).** A `POST` to the control URL with a `SOAPAction` header and an envelope body. A successful action returns HTTP 200 with a `u:<Action>Response` element. A failure returns HTTP 500 with an `s:Fault` whose `UPnPError` detail holds an `errorCode` and `errorDescription`.
+
+The actions used:
+
+| Action                        | Used for                                                      |
+| ----------------------------- | ------------------------------------------------------------- |
+| `GetExternalIPAddress`        | the gateway external IPv4 address                             |
+| `AddPortMapping`              | create or renew a mapping (the same call does both)           |
+| `AddAnyPortMapping` (v2 only) | create a mapping and let the gateway choose the external port |
+| `DeletePortMapping`           | remove a mapping                                              |
+| `GetGenericPortMappingEntry`  | enumerate mappings by index, for `listMappings`               |
+| `GetSpecificPortMappingEntry` | read one mapping, for tests and diagnostics                   |
+
+`AddPortMapping` takes `NewRemoteHost` (empty for any), `NewExternalPort`, `NewProtocol`, `NewInternalPort`, `NewInternalClient` (the interface address), `NewEnabled` (1), `NewPortMappingDescription`, and `NewLeaseDuration` in seconds (0 means permanent).
+
+### UPnP error codes
+
+| Code | Name                                 | Handling                                                           |
+| ---- | ------------------------------------ | ------------------------------------------------------------------ |
+| 401  | Invalid Action                       | `UNSUPPORTED_PROTOCOL`                                             |
+| 402  | Invalid Args                         | `ROUTER_ERROR` (it means this client sent a bad request)           |
+| 501  | Action Failed                        | `ROUTER_ERROR`                                                     |
+| 606  | Action Not Authorized                | `PERMISSION_DENIED`                                                |
+| 713  | Specified Array Index Invalid        | end of the list for `listMappings`                                 |
+| 714  | No Such Entry In Array               | `removeMapping` treats it as success                               |
+| 715  | Wildcard Not Permitted In Src IP     | `ROUTER_ERROR`                                                     |
+| 716  | Wildcard Not Permitted In Ext Port   | `ROUTER_ERROR`                                                     |
+| 718  | Conflict In Mapping Entry            | `PORT_IN_USE`, or try another external port when none was demanded |
+| 724  | Same Port Values Required            | retry once with the external port equal to the internal port       |
+| 725  | Only Permanent Leases Supported      | retry once with lease 0 and record `leaseMode` as permanent        |
+| 726  | Remote Host Only Supports Wildcard   | `ROUTER_ERROR`                                                     |
+| 727  | External Port Only Supports Wildcard | `ROUTER_ERROR`                                                     |
+| 728  | No Port Maps Available               | `QUOTA_EXCEEDED`                                                   |
+| 729  | Conflict With Other Mechanism        | `PORT_IN_USE`                                                      |
+| 732  | Wildcard Not Permitted In Int Port   | `ROUTER_ERROR`                                                     |
+| 733  | Inconsistent Parameters              | `ROUTER_ERROR`                                                     |
+
+Any other code maps to `ROUTER_ERROR`, with the code in `protocolCode` as a string or number.
+
+## Component diagram
+
+```mermaid
+classDiagram
+    class ProtocolClient {
+        <<interface>>
+        natProtocol
+        probe(target, options)
+        addMapping(target, request, options)
+        renewMapping(mapping, options)
+        removeMapping(mapping, options)
+        listMappings(target, options)
+    }
+    class UpnpClient {
+        natProtocol upnp
+    }
+    class NetworkTransport {
+        <<interface>>
+    }
+    class Scheduler {
+        <<interface>>
+    }
+    class Clock {
+        <<interface>>
+    }
+    class RandomSource {
+        <<interface>>
+    }
+    class Ssdp {
+        encodeMSearch(searchTarget)
+        decodeResponse(data)
+    }
+    class DeviceDescription {
+        findWanService(xml, locationUrl)
+    }
+    class Soap {
+        buildEnvelope(service, action, args)
+        parseResponse(status, body)
+    }
+    class MiniXml {
+        parse(text)
+    }
+    class ControlEndpoint {
+        controlUrl
+        serviceType
+    }
+
+    UpnpClient ..|> ProtocolClient
+    UpnpClient --> NetworkTransport : injected
+    UpnpClient --> Scheduler : injected
+    UpnpClient --> Clock : injected
+    UpnpClient --> RandomSource : injected for fallback ports
+    UpnpClient --> Ssdp : uses
+    UpnpClient --> DeviceDescription : uses
+    UpnpClient --> Soap : uses
+    DeviceDescription --> MiniXml : uses
+    Soap --> MiniXml : uses
+    UpnpClient --> ControlEndpoint : caches per gateway
+```
+
+## Discovery and the control endpoint
+
+```mermaid
+sequenceDiagram
+    participant Caller
+    participant Client as UpnpClient
+    participant Udp as UdpSocket
+    participant Gateway
+    participant Http as HTTP via transport
+
+    Caller->>Client: probe(target)
+    Client->>Udp: open on the interface address with multicast sending enabled
+    loop retry until an answer from the gateway
+        Client->>Udp: M-SEARCH to the gateway address port 1900
+        Client->>Udp: M-SEARCH to 239.255.255.250 port 1900
+        Gateway-->>Udp: 200 OK with LOCATION and ST
+    end
+    Client->>Client: LOCATION host must equal the gateway address
+    Client->>Http: GET LOCATION
+    Http->>Gateway: request
+    Gateway-->>Client: description XML
+    Client->>Client: pick the best WAN connection service and check the control URL host
+    Client-->>Caller: true and the endpoint is cached for this gateway
+```
+
+`probe` sends the search both ways in each round:
+
+- **Unicast** to `gatewayAddress:1900`. Most routers answer, and no multicast support is needed.
+- **Multicast** to `239.255.255.250:1900`, for routers that only answer multicast searches. Sending multicast from a socket bound to one interface needs the interface selected explicitly. The transport contract gains one optional field for that (see below).
+
+Responses are accepted only from the gateway address, and only if `ST` names one of the IGD device types. Datagrams from other sources are ignored, so another UPnP device on the network cannot be mistaken for the gateway.
+
+### Transport change
+
+`UdpSocketOptions` gains an optional `multicastTtl`. When it is present, the Node transport calls `setMulticastInterface(localAddress)` and `setMulticastTTL(multicastTtl)` after binding. No group membership is joined, because the answers are unicast to the socket. UPnP specifies a TTL of 2 for SSDP. `FakeNetworkTransport` already records socket options, so tests can assert it. `design/core-types-and-interfaces.md` and `design/node-network-transport.md` are updated to match.
+
+## Behavior (`src/protocols/upnp/`)
+
+### Safety rules
+
+- The `LOCATION` URL and the resolved `controlURL` must be `http:` URLs whose host equals the gateway address. Anything else fails with `INVALID_RESPONSE`. The port may differ, since routers use arbitrary ports.
+- The description is limited by the transport's 1 MiB cap. XML depth is limited to 32 levels.
+- Redirects are never followed (the transport does not follow them).
+
+### `probe`
+
+Runs discovery as above, fetches the description, and looks for a WAN connection service. It resolves `true` when found and `false` when nothing answers, the description has no usable service, or the answer fails a safety rule. It rejects only for abort or a local transport failure. The endpoint is cached in memory per gateway address, so `addMapping` after a successful `probe` does not repeat discovery.
+
+Service preference is `WANIPConnection:2`, then `WANIPConnection:1`, then `WANPPPConnection:1`. When a router lists several connection devices, the first one that offers the best type wins.
+
+### `addMapping`
+
+1. `validateMappingRequest`, and check that both addresses are IPv4. UPnP IGD is IPv4 only.
+2. Get the endpoint from the cache, or run discovery. A failed discovery fails the call with `UNSUPPORTED_PROTOCOL`.
+3. Choose the action and external port:
+   - the caller requested an external port: `AddPortMapping` with that port. A conflict (718) is `PORT_IN_USE`.
+   - none requested and the service is version 2: `AddAnyPortMapping`, and the granted port is `NewReservedPort`.
+   - none requested and the service is version 1: `AddPortMapping` with the external port equal to the internal port. On a conflict (718), up to three more attempts with random ports from 49152 to 65535, chosen with `RandomSource`.
+4. Workarounds, each tried at most once per call: 724 retries with the external port equal to the internal port, and 725 retries with lease 0.
+5. Best-effort `GetExternalIPAddress`, with every failure swallowed, as in NAT-PMP. An empty or `0.0.0.0` answer is left out.
+6. Build the `PortMapping`: `id` from `createMappingId`, `createdAtMs` is when the reply arrived, `expiresAtMs` is `createdAtMs + lifetime * 1000` using the requested lifetime (UPnP does not return a granted one). `protocolData` carries `controlUrl`, `serviceType`, and `leaseMode` (`timed` or `permanent`).
+
+When the router only supports permanent leases, the mapping never expires on its own. The mapping still reports the requested lifetime and the manager renews it on schedule, which is harmless because adding the same mapping again is idempotent. The remaining danger is a crash that leaves a permanent mapping behind, which is exactly what the memento is for.
+
+### `renewMapping` and `removeMapping`
+
+Renewal repeats `AddPortMapping` with the mapping's own values, using the endpoint stored in `protocolData` and falling back to rediscovery when the cached one fails. Removal is `DeletePortMapping`, and a 714 (no such entry) is success. If the control URL no longer works (HTTP 404 or a connection error), the cache entry is dropped and the call is retried once after rediscovery.
+
+### `listMappings`
+
+Calls `GetGenericPortMappingEntry` with indexes 0, 1, 2, and so on until the router answers 713 or the limit of 256 entries is reached. Only entries whose internal client equals the target interface address are returned, converted to `PortMapping` values with `description` set and `leaseMode` taken from the entry (a lease duration of 0 is permanent). This is the tool for finding mappings left by a crashed process.
+
+## New shared pieces
+
+- **`MiniXml`** (`xml.ts`): a small, strict parser producing a tree of `{ name, attributes, children, text }`. It ignores namespace prefixes (matching on local names), decodes the five predefined entities, numeric character references, and CDATA, and **rejects** any DOCTYPE or entity declaration, which removes entity expansion attacks. It enforces a depth limit and throws `INVALID_RESPONSE` on malformed input. It is not a general XML parser and says so.
+- **`Ssdp`** (`ssdp.ts`): builds the `M-SEARCH` text and parses the HTTP-style response headers.
+- **`Soap`** (`soap.ts`): builds the envelope with correct escaping of values, and parses either a response or a fault into a result.
+- **`RandomSource`**: introduced by the PCP design. If UPnP is built first, it is introduced here. The same file is used either way.
+
+## Module layout
+
+```
+src/protocols/upnp/
+  xml.ts
+  ssdp.ts
+  device-description.ts
+  soap.ts
+  error-codes.ts       the table above and upnpError()
+  upnp-client.ts       UpnpClient, UpnpClientOptions
+test/
+  doubles/upnp-fixtures.ts   description XML for several router shapes, SOAP replies and faults
+  upnp-xml.test.ts
+  upnp-ssdp.test.ts
+  upnp-description.test.ts
+  upnp-soap.test.ts
+  upnp-client.test.ts
+scripts/try-upnp.mjs
+```
+
+`UpnpClientOptions` has `transport`, `clock`, `scheduler`, `random`, `ssdpPort` (default 1900), `probeRetry` (default 1 second initial and 3 attempts), and `httpTimeoutMs` (default 5000 per request).
+
+## Test plan
+
+All with `npm test`, using the fake transport, `FakeClock`, and `FakeRandomSource`:
+
+- **XML:** nested elements, attributes, entities, numeric references, CDATA, namespaces and prefixes, whitespace, comments, and processing instructions. DOCTYPE and entity declarations rejected, depth and unterminated input rejected, mismatched tags rejected.
+- **SSDP:** exact `M-SEARCH` bytes, response parsing with mixed header case, missing `LOCATION`, wrong `ST`, and non-200 status.
+- **Description:** fixtures for a version 1 router, a version 2 router, a router with only `WANPPPConnection`, several connection devices, a `URLBase`, a relative and an absolute `controlURL`, a control URL pointing at another host (rejected), and a description with no WAN service.
+- **SOAP:** exact envelope bytes and header values, escaping of descriptions containing `<`, `&`, and quotes, success parsing, fault parsing, and HTTP 500 with a body that is not a fault.
+- **Client:** discovery with unicast only, multicast only, and wrong-source answers ignored. Each row of the error table. The 718, 724, and 725 workarounds including that each runs only once. `AddAnyPortMapping` for version 2. Random fallback ports with a scripted `RandomSource`. Best-effort external address. Cache reuse, invalidation on 404, and rediscovery. `listMappings` pagination, stop at 713, the 256 cap, and filtering by interface address. Removing a mapping that is already gone. Abort at each stage and sockets always closed.
+- **Types:** `UpnpClient` satisfies `ProtocolClient` and has `listMappings`.
+- **Loopback integration:** a fake gateway on `127.0.0.1` with a UDP SSDP responder and an HTTP server serving the description and SOAP control, driven through `NodeNetworkTransport`.
+
+## Decisions for review
+
+1. **Unicast and multicast search in each round,** from one socket, accepting only answers from the gateway address. Recommended. The alternative of multicast only fails on many networks, and unicast only misses some routers.
+2. **Add `multicastTtl` to `UdpSocketOptions`** to select the multicast interface. Recommended.
+3. **Strict host check** for `LOCATION` and `controlURL`. Recommended, because a description is attacker-influenced data on a shared LAN.
+4. **Own minimal XML parser** with no runtime dependency, rejecting DOCTYPE. Recommended. The alternative is adding a dependency such as `fast-xml-parser`, which would be the project's first runtime dependency.
+5. **Per-gateway endpoint cache** in the client, in memory only. Recommended. It makes `UpnpClient` the one stateful client, which is called out in its documentation.
+6. **Workaround policy** for 718, 724, and 725 as in the table, each at most once, and `leaseMode` recorded in `protocolData`. Recommended.
+7. **`listMappings` filters to the target interface address** and is capped at 256 entries. Recommended.
+8. **IGD only, IPv4 only.** IPv6 pinholes are a later feature. Recommended.
+9. **Description text:** mappings are created with the caller's `description`, or `node-port-mapper` when none is given, so orphans are recognizable in a router page. Recommended.
+
+## Items to verify before coding
+
+This design is written from my knowledge of the UPnP Device Architecture and the IGD specifications and of common router behavior. I did not retrieve the specifications in this session. Check these before coding:
+
+- The exact `M-SEARCH` headers and the required TTL for SSDP, and whether `MX: 2` is the right value for a unicast search.
+- The device and service type strings and the `WANIPConnection:2` action argument names, especially `AddAnyPortMapping` and `NewReservedPort`.
+- The SOAP envelope namespaces, the `SOAPAction` quoting, and the fault structure.
+- The meaning of each error code in the table, in particular 724, 725, 729, and 733.
+- That `NewLeaseDuration` 0 means permanent and the maximum lease value some routers enforce (many cap at 604800 seconds).
+- Real routers before relying on the workarounds. The owner's real-world tests with `scripts/try-upnp.mjs` are the final check.
+
+## References
+
+- UPnP Device Architecture 1.1, and the Internet Gateway Device v1 and v2 specifications (UPnP Forum, now the Open Connectivity Foundation).
+- `design/core-types-and-interfaces.md` for `ProtocolClient`, `PortMapping`, and the error model.
+- `design/node-network-transport.md` for the HTTP and UDP behavior this relies on.

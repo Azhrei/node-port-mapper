@@ -36,13 +36,13 @@ classDiagram
     class NodeNetworkApi {
         <<interface>>
         createSocket(type)
-        request(url)
+        request(url, options, onResponse)
     }
     class Scheduler {
         <<interface>>
     }
     class NodeUdpSocket {
-        send(data)
+        send(data, port, address)
         onMessage(listener)
         close()
     }
