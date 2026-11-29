@@ -1,6 +1,6 @@
 # CI and release workflows
 
-Status: **draft for owner review. No workflow files have been written.**
+Status: **approved by the owner. `ci.yml`, Dependabot, and the package smoke test are built. `release.yml` is not built yet** (see below).
 
 This feature adds GitHub Actions automation: a CI workflow that verifies every push and pull request, and a release workflow that publishes to npm with provenance and no long-lived token.
 
@@ -88,9 +88,10 @@ jobs:
 1. `npm pack` the project into a temporary directory.
 2. Create an empty temporary project and `npm install` the tarball into it.
 3. Run `import('@azhrei/node-port-mapper')` from Node and check that the expected exports exist.
-4. Check the tarball file list contains only `dist/`, `README.md`, `LICENSE`, and `package.json`.
+4. Check the tarball file list contains only `package.json`, `README.md`, `LICENSE`, and `.js` and `.d.ts` files under `dist/`, and that the required files are present.
+5. Check that a deep import such as `@azhrei/node-port-mapper/dist/index.js` is blocked by the `exports` map.
 
-This catches a broken `exports` map, a missing `dist` file, or an accidentally published test file on every Node version in the matrix. It does not need a network beyond the npm registry for the empty install.
+This catches a broken `exports` map, a missing `dist` file, or an accidentally published test file on every Node version in the matrix. The package has no runtime dependencies, so the empty install needs no registry access. The file and export rules live in `scripts/package-rules.mjs` (with a `.d.mts` declaration), so `test/package-rules.test.ts` can check them directly, including that stray and missing files are reported. Add a name to `REQUIRED_EXPORTS` there whenever a feature adds a public runtime export.
 
 ## `release.yml`
 
@@ -116,7 +117,7 @@ The release workflow publishes only. Bumping the version, tagging, and merging `
 
 ## Dependabot (`.github/dependabot.yml`)
 
-Weekly updates for the `npm` ecosystem (dev dependencies grouped into one pull request) and for `github-actions`. Two ignore rules protect the pins recorded in `CLAUDE.md`: major updates of `typescript` to 7 or later (typescript-eslint does not support it yet) and, if the minimum Node stays at 20, major updates of `vitest` to 5 or later.
+Weekly updates for the `npm` ecosystem (dev dependencies grouped into one pull request) and for `github-actions`. Two ignore rules protect the pins recorded in `CLAUDE.md`: major updates of `typescript` (typescript-eslint does not support 7 yet, so remove the rule when it does) and major updates of `@types/node` (keep the typings on the major of the minimum Node version, currently 22).
 
 ## Risks
 
@@ -131,7 +132,7 @@ Weekly updates for the `npm` ecosystem (dev dependencies grouped into one pull r
 
 ## Decisions for review
 
-1. **Minimum Node version.** Node 20 reached end of life on April 30, 2026. Node 22 and 24 are in maintenance, and Node 26 is the current LTS. The package is new and has no consumers, so I recommend **raising `engines.node` to `>=22`**, with a CI matrix of 22, 24, and 26. This also lets us move to Vitest 5, which requires Node 22.12 or later, and drops one Dependabot ignore rule. The alternative is to keep `>=20`, with a matrix of 20, 22, 24, and 26.
+1. **Minimum Node version (approved: Node 22).** Node 20 reached end of life on April 30, 2026. Node 22 and 24 are in maintenance, and Node 26 is the current LTS. The package is new and has no consumers, so I recommend **raising `engines.node` to `>=22`**, with a CI matrix of 22, 24, and 26. This also lets us move to Vitest 5, which requires Node 22.12 or later, and drops one Dependabot ignore rule. The alternative is to keep `>=20`, with a matrix of 20, 22, 24, and 26.
 2. **Split `static` from the Node matrix.** Recommended.
 3. **Package smoke test** (`npm run test:package`) in CI. Recommended.
 4. **Release trigger:** a pushed `vX.Y.Z` tag on `main` with an approval environment. The alternative is publishing when a GitHub Release is created. Recommended: the tag, since the version in `package.json` and the tag can be checked against each other.
@@ -141,11 +142,12 @@ Weekly updates for the `npm` ecosystem (dev dependencies grouped into one pull r
 8. **Manual versioning and no changelog tool** for now. Recommended.
 9. **Operating systems.** Ubuntu only now, with Windows and macOS added when the real network transport exists, since socket behavior is where platforms differ. Recommended.
 
-## Build plan after approval
+## Build status
 
-- `.github/workflows/ci.yml`, `.github/dependabot.yml`, `scripts/verify-package.mjs`, and the `test:package` script, with a unit-level check that the script's file-list rules reject a stray file.
-- If decision 1 is accepted: update `engines`, `CLAUDE.md`, `README.md`, and `packaging-and-tooling.md`, and move to Vitest 5.
-- `release.yml` later, when the scope exists and the first version has been published.
+- **Built:** `.github/workflows/ci.yml` (matrix of Node 22, 24, and 26), `.github/dependabot.yml`, `scripts/verify-package.mjs`, `scripts/package-rules.mjs`, the `test:package` script (also run by `prepublishOnly`), and `test/package-rules.test.ts`.
+- **Node 22:** `engines`, `@types/node`, Vitest 5, `CLAUDE.md`, `README.md`, and `packaging-and-tooling.md` are updated.
+- **Not built:** `release.yml`, until the scope exists and the first version has been published by hand.
+- **Not run:** a schema validation of the workflow file. The YAML parses and every command in it was run locally, but the first real run happens on GitHub.
 
 ## References
 

@@ -6,7 +6,7 @@ A modern, modular TypeScript library for managing NAT port mappings across PCP, 
 
 ## Requirements
 
-- Node.js 20 or newer
+- Node.js 22 or newer
 - ESM only: use `import`, not `require`
 
 ## Install

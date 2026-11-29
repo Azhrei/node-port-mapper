@@ -50,13 +50,13 @@ classDiagram
 
 ## Planned feature documents
 
-| Feature                                     | Document                       | Status           |
-| ------------------------------------------- | ------------------------------ | ---------------- |
-| Packaging and tooling                       | `packaging-and-tooling.md`     | Built            |
-| Core types, errors, transport, protocol API | `core-types-and-interfaces.md` | Built            |
-| CI workflow (and npm provenance)            | `ci-and-release.md`            | Design in review |
-| Node network transport (dgram and http)     | not yet written                | Planned          |
-| NAT-PMP client                              | `nat-pmp-client.md`            | Design in review |
-| PCP client                                  | not yet written                | Planned          |
-| UPnP client                                 | not yet written                | Planned          |
-| PortManager and MappingMemento              | not yet written                | Planned          |
+| Feature                                     | Document                       | Status                             |
+| ------------------------------------------- | ------------------------------ | ---------------------------------- |
+| Packaging and tooling                       | `packaging-and-tooling.md`     | Built                              |
+| Core types, errors, transport, protocol API | `core-types-and-interfaces.md` | Built                              |
+| CI workflow (and npm provenance)            | `ci-and-release.md`            | CI built, release workflow pending |
+| Node network transport (dgram and http)     | not yet written                | Planned                            |
+| NAT-PMP client                              | `nat-pmp-client.md`            | Design in review                   |
+| PCP client                                  | not yet written                | Planned                            |
+| UPnP client                                 | not yet written                | Planned                            |
+| PortManager and MappingMemento              | not yet written                | Planned                            |

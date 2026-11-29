@@ -25,9 +25,9 @@ describe('package.json publishing metadata', () => {
     expect(pkg.publishConfig.access).toBe('public');
   });
 
-  it('is ESM only and targets Node 20 or newer', () => {
+  it('is ESM only and targets Node 22 or newer', () => {
     expect(pkg.type).toBe('module');
-    expect(pkg.engines.node).toBe('>=20');
+    expect(pkg.engines.node).toBe('>=22');
   });
 
   it('points main, types and the root export at dist', () => {

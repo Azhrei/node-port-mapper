@@ -31,9 +31,8 @@ A modular TypeScript library for managing NAT port mappings across PCP, NAT-PMP,
 
 ## Toolchain decisions
 
-- ESM only, Node 20 or newer, TypeScript with `NodeNext` module resolution. Relative imports in `src/` and `test/` use the `.js` extension
-- Vitest 4 (not 5, which needs Node 22 or newer) and TypeScript 6 (typescript-eslint does not yet support 7)
-- Install dev dependencies with `--legacy-peer-deps` when adding Vitest-related packages, because npm 10 hits an arborist bug resolving Vitest peers. `npm ci` works normally from the lockfile
+- ESM only, Node 22 or newer (Node 20 reached end of life on 2026-04-30), TypeScript with `NodeNext` module resolution. Relative imports in `src/` and `test/` use the `.js` extension
+- Vitest 5 and TypeScript 6 (typescript-eslint does not yet support 7). Keep `@types/node` on the major of the minimum Node version
 
 ## Commands
 

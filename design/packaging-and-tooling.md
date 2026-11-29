@@ -12,9 +12,9 @@ Make the repository a publishable npm module with a reproducible build, strict t
 | --------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | Package name    | `@azhrei/node-port-mapper`                                           | Scoped, matching the GitHub owner. The owner does not yet own an npm scope, and the name can change before the first publish |
 | Module format   | ESM only (`"type": "module"`)                                        | No CommonJS consumers exist. Avoids dual-package hazards                                                                     |
-| Runtime target  | Node 20 or newer (`engines.node` is `>=20`)                          | Built-in `fetch` and stable `node:` APIs                                                                                     |
+| Runtime target  | Node 22 or newer (`engines.node` is `>=22`)                          | Node 20 reached end of life on 2026-04-30 and the package has no consumers. Node 22, 24, and 26 are supported                |
 | Language level  | TypeScript 6, target ES2022, `NodeNext` resolution                   | typescript-eslint does not yet support TypeScript 7                                                                          |
-| Test runner     | Vitest 4                                                             | Vitest 5 requires Node 22 or newer, which would stop tests running on the Node 20 minimum                                    |
+| Test runner     | Vitest 5                                                             | Requires Node 22.12 or newer, which matches the minimum                                                                      |
 | Lint and format | ESLint 10 with typescript-eslint strict type-checked rules, Prettier | Strict rules catch async and unsafe-type mistakes early                                                                      |
 | License         | `GPL-3.0-or-later`                                                   | The `LICENSE` file is GPL 3. Confirmed by the owner as GPL 3.0 or later                                                      |
 
@@ -64,7 +64,7 @@ Published tarball contents are controlled by the `files` whitelist: `dist`, `REA
 
 ## Tests included
 
-`test/packaging.test.ts` guards the publishing metadata (scoped name, ESM, Node 20 engine, `dist` entry points, `files` whitelist, public access) and checks that the entry point imports.
+`test/packaging.test.ts` guards the publishing metadata (scoped name, ESM, Node 22 engine, `dist` entry points, `files` whitelist, public access) and checks that the entry point imports.
 
 ## Publishing steps
 
@@ -78,4 +78,4 @@ Published tarball contents are controlled by the `files` whitelist: `dist`, `REA
 - **License:** confirmed as `GPL-3.0-or-later`.
 - **Author:** `Frank J. Edwards`, set in `package.json`.
 - **CI workflow:** wanted by the owner. It is not part of this feature and is tracked as its own planned feature in `architecture.md`, together with npm provenance via OIDC.
-- **Dev dependency installs** need `--legacy-peer-deps` for Vitest because of an npm 10 resolver bug. `npm ci` is unaffected. Confirmed by the owner.
+- **Node minimum:** raised from 20 to 22 (owner approved). With `@types/node` 22 and Vitest 5, installs no longer need `--legacy-peer-deps`.
