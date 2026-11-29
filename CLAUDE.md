@@ -27,7 +27,7 @@ A modular TypeScript library for managing NAT port mappings across PCP, NAT-PMP,
 ## Package facts
 
 - License is GPL-3.0-or-later. Author is Frank J. Edwards
-- The `@azhrei` npm scope is a placeholder: the owner has no scope yet and may rename before first publish
+- The `@azhrei` npm scope is registered by the owner and is final. Do not publish or build the release workflow until the owner says so (the package will be built and tested for a while first)
 
 ## Toolchain decisions
 

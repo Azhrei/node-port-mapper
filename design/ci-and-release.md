@@ -113,7 +113,7 @@ The release workflow publishes only. Bumping the version, tagging, and merging `
 - The trusted publisher is configured per package on npmjs.com (repository `Azhrei/node-port-mapper`, workflow file `release.yml`, optional environment `npm-publish`). The `repository.url` in `package.json` already points at that repository, which provenance requires.
 - Community write-ups report that the package must already exist on the registry before a trusted publisher can be added, so the first version has to be published once from the owner's machine. I could not confirm this in npm's own documentation, so verify it at the time.
 - `actions/setup-node` with `registry-url` sets a placeholder `NODE_AUTH_TOKEN`. One write-up reports that this can override the OIDC exchange. The first release run is where to check this, and the fix is to leave `registry-url` unset or clear the variable.
-- Because the npm scope is not decided and no package exists yet, **`release.yml` cannot be tested yet**. The plan is to build `ci.yml` now and `release.yml` after the owner has a scope and has published the first version by hand.
+- Because no package exists yet (the `@azhrei` scope is registered, but publishing is on hold by the owner), **`release.yml` cannot be tested yet**. The plan is to build `ci.yml` now and `release.yml` after the owner has published the first version by hand.
 
 ## Dependabot (`.github/dependabot.yml`)
 
@@ -128,7 +128,7 @@ Weekly updates for the `npm` ecosystem (dev dependencies grouped into one pull r
 
 - Branch protection on `main` and `develop`: require the `static` and `test` checks to pass.
 - Create the `npm-publish` environment with the owner as required reviewer.
-- Register an npm scope, publish the first version by hand, then add the trusted publisher on npmjs.com.
+- Publish the first version by hand (the `@azhrei` scope is registered, and the owner will say when), then add the trusted publisher on npmjs.com.
 
 ## Decisions for review
 
@@ -146,7 +146,7 @@ Weekly updates for the `npm` ecosystem (dev dependencies grouped into one pull r
 
 - **Built:** `.github/workflows/ci.yml` (matrix of Node 22, 24, and 26), `.github/dependabot.yml`, `scripts/verify-package.mjs`, `scripts/package-rules.mjs`, the `test:package` script (also run by `prepublishOnly`), and `test/package-rules.test.ts`.
 - **Node 22:** `engines`, `@types/node`, Vitest 5, `CLAUDE.md`, `README.md`, and `packaging-and-tooling.md` are updated.
-- **Not built:** `release.yml`, until the scope exists and the first version has been published by hand.
+- **Not built:** `release.yml`, until the owner decides to publish and the first version has been published by hand.
 - **Not run:** a schema validation of the workflow file. The YAML parses and every command in it was run locally, but the first real run happens on GitHub.
 
 ## References

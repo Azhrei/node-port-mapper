@@ -74,7 +74,7 @@ Published tarball contents are controlled by the `files` whitelist: `dist`, `REA
 
 ## Open items and resolutions
 
-- **Scope name:** deferred by the owner. `@azhrei` stays a placeholder. Register an npm scope or rename the package before the first publish.
+- **Scope name:** `@azhrei`, registered by the owner and final. Publishing is on hold until the owner says to proceed.
 - **License:** confirmed as `GPL-3.0-or-later`.
 - **Author:** `Frank J. Edwards`, set in `package.json`.
 - **CI workflow:** wanted by the owner. It is not part of this feature and is tracked as its own planned feature in `architecture.md`, together with npm provenance via OIDC.
