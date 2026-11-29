@@ -26,5 +26,14 @@ export type {
 
 export type { CallOptions, ProtocolClient } from './protocols/protocol-client.js';
 
+export type { RetryPolicy } from './network/udp-exchange.js';
+
 export type { Clock } from './time/clock.js';
 export { systemClock } from './time/clock.js';
+export type { Scheduler } from './time/scheduler.js';
+export { systemScheduler } from './time/scheduler.js';
+
+export type { NatPmpClientOptions } from './protocols/nat-pmp/nat-pmp-client.js';
+export { NatPmpClient } from './protocols/nat-pmp/nat-pmp-client.js';
+export type { EpochObservation } from './protocols/nat-pmp/gateway-reset.js';
+export { detectGatewayReset, epochObservationOf } from './protocols/nat-pmp/gateway-reset.js';

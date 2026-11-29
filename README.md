@@ -17,7 +17,7 @@ npm install @azhrei/node-port-mapper
 
 ## Usage
 
-The protocol clients and `PortManager` are not built yet. What is available today is the shared vocabulary they will use. Full details are in [`design/core-types-and-interfaces.md`](design/core-types-and-interfaces.md).
+`NatPmpClient` is available. PCP, UPnP, a real network transport, and `PortManager` are not built yet, so the transport you pass to `NatPmpClient` is one you supply. Full details are in [`design/core-types-and-interfaces.md`](design/core-types-and-interfaces.md).
 
 ```ts
 import {
@@ -47,11 +47,34 @@ createMappingId({
 }); // 'pcp/192.168.1.1/TCP/8080'
 ```
 
+NAT-PMP, with every dependency injected:
+
+```ts
+import { NatPmpClient, systemClock, systemScheduler } from '@azhrei/node-port-mapper';
+
+const client = new NatPmpClient({
+  transport, // your NetworkTransport implementation
+  clock: systemClock,
+  scheduler: systemScheduler,
+});
+
+const target = { interfaceAddress: '192.168.1.20', gatewayAddress: '192.168.1.1' };
+
+if (await client.probe(target)) {
+  const mapping = await client.addMapping(target, request);
+  const renewed = await client.renewMapping(mapping); // renew at half the lifetime
+  await client.removeMapping(renewed);
+}
+```
+
+Calls accept `{ signal }` for cancellation. NAT-PMP is IPv4 only.
+
 Exports:
 
 - **Types:** `PortMapping`, `MappingRequest`, `GatewayTarget`, `NatProtocol`, `TransportProtocol`. A `PortMapping` is plain data that survives `JSON.stringify` and `JSON.parse`.
 - **Errors:** `PortMappingError` with a stable `code` from `PortMappingErrorCode`.
-- **Interfaces for dependency injection:** `ProtocolClient`, `NetworkTransport`, `UdpSocket`, and `Clock` (with a `systemClock` default).
+- **Interfaces for dependency injection:** `ProtocolClient`, `NetworkTransport`, `UdpSocket`, and `Clock` and `Scheduler` (with `systemClock` and `systemScheduler` defaults).
+- **NAT-PMP:** `NatPmpClient`, `NatPmpClientOptions`, `RetryPolicy`, and the reset helpers `detectGatewayReset` and `epochObservationOf`.
 - **Helpers:** `createMappingId` and `validateMappingRequest`.
 
 ## Development

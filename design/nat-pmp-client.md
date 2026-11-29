@@ -1,6 +1,6 @@
 # NAT-PMP client
 
-Status: **draft for owner review. No code has been written for this feature.**
+Status: **built.** All ten decisions below were accepted as recommended. The RFC items listed under verification were checked against RFC 6886 and are settled.
 
 `NatPmpClient` is the first real `ProtocolClient`. It implements NAT-PMP ([RFC 6886](https://www.rfc-editor.org/rfc/rfc6886)) on top of the injected `NetworkTransport`, `Clock`, and a new injected `Scheduler`. It is the simplest of the three protocols, so it also proves out the shared pieces PCP will reuse: the UDP request and retry helper and the test doubles.
 
@@ -269,13 +269,11 @@ All with `npm test`, using `FakeNetworkTransport`, `FakeUdpSocket`, and `FakeClo
 
 Owner-run end-to-end tests against a loopback fake gateway are not part of this feature.
 
-## Changes to other documents on approval
+## Changes to other documents
 
-- `core-types-and-interfaces.md`: the Clock section says timers arrive with `PortManager`. It will instead say the `Scheduler` arrives with the NAT-PMP client. It will also state that `createdAtMs` is when the current lease was granted and is refreshed on renewal.
-- `architecture.md`: add `Clock` and `Scheduler` to the component diagram, and mark this feature built.
-- `README.md`: add a `NatPmpClient` usage example.
+Applied: `core-types-and-interfaces.md` (the `Scheduler` arrives with this feature, and `createdAtMs` is when the current lease was granted and is refreshed on renewal), `architecture.md` (Clock and Scheduler in the component diagram, feature marked built), and `README.md` (a `NatPmpClient` usage example).
 
-## Decisions for review
+## Decisions (accepted)
 
 1. **Socket lifetime.** One socket per operation, opened and closed inside the call, which keeps the client stateless and makes response correlation safe. The alternative is a long-lived socket per interface. Recommended: per operation.
 2. **Probe schedule.** Four attempts, about 3.75 seconds, configurable, instead of the RFC full schedule of about 128 seconds, which is too slow for discovery across several protocols. Recommended.
@@ -288,13 +286,11 @@ Owner-run end-to-end tests against a loopback fake gateway are not part of this 
 9. **IPv6:** `probe` resolves `false` and every other call rejects with `UNSUPPORTED_PROTOCOL`. Recommended.
 10. **Multicast announcements deferred** to a later feature. Recommended.
 
-## Items to verify before coding
+## Verification against RFC 6886
 
-I could not retrieve the RFC text in this session (the page fetch needed an approval nobody answered), so these details come from my knowledge of RFC 6886, cross-checked against search snippets for the retry schedule (250 ms, doubling, 9 attempts), the result codes, port 5351, delete semantics, and the 224.0.0.1 announcement address. Check these against the RFC itself before writing the codec and reset helper:
-
-- The exact layout of the unsupported-version response, including erratum 3618 against section 3.5.
-- The exact reset-detection formula and tolerances in section 3.6.
-- Whether error responses to map requests always carry the full 16 bytes.
+- **Unsupported version reply:** 8 bytes, result code 1. The RFC diagram shows opcode 0 for it and erratum 3618 exists, so the client accepts it whatever its opcode.
+- **Reset detection:** a reset is flagged when the new epoch is less than the previous epoch plus 7/8 of the elapsed seconds, minus 2 seconds. This is what `detectGatewayReset` implements.
+- **Error replies to map requests:** a gateway may send the full 16 bytes or only the 8-byte header. The codec decodes any non-zero result code from 8 bytes or more as a failure, and only successful replies need the full length.
 
 ## References
 

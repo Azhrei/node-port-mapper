@@ -242,7 +242,7 @@ export interface Clock {
 }
 ```
 
-`createdAtMs` and `expiresAtMs` come from an injected `Clock`, so renewal and expiry logic can be tested with a fake that the test advances by hand. A `systemClock` default (`Date.now()`) is exported. Timers are not abstracted here. They arrive with `PortManager`, where scheduling first matters, and will use Vitest fake timers or a scheduler interface decided in that design.
+`createdAtMs` and `expiresAtMs` come from an injected `Clock`, so renewal and expiry logic can be tested with a fake that the test advances by hand. A `systemClock` default (`Date.now()`) is exported. Timers are abstracted by a `Scheduler` (`setTimeout(callback, delayMs)` returning a cancel function, with a `systemScheduler` default), which arrived with the NAT-PMP client. `createdAtMs` is when the current lease was granted and is refreshed on renewal.
 
 ## Errors (`src/errors/`)
 

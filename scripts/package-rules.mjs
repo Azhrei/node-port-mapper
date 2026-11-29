@@ -12,10 +12,14 @@ export const REQUIRED_FILES = [...ALLOWED_ROOT_FILES, 'dist/index.js', 'dist/ind
  * Add a name here when a feature adds a public runtime export.
  */
 export const REQUIRED_EXPORTS = [
+  'NatPmpClient',
   'PortMappingError',
   'PortMappingErrorCode',
   'createMappingId',
+  'detectGatewayReset',
+  'epochObservationOf',
   'systemClock',
+  'systemScheduler',
   'validateMappingRequest',
 ];
 

@@ -11,6 +11,8 @@ export interface SentDatagram {
 export class FakeUdpSocket implements UdpSocket {
   readonly sent: SentDatagram[] = [];
   closed = false;
+  /** Called synchronously after each send is recorded. Use it to script a gateway. */
+  onSend: ((datagram: SentDatagram, socket: FakeUdpSocket) => void) | undefined;
   private readonly listeners = new Set<(message: UdpMessage) => void>();
 
   get listenerCount(): number {
@@ -23,7 +25,9 @@ export class FakeUdpSocket implements UdpSocket {
         new PortMappingError(PortMappingErrorCode.NETWORK_ERROR, 'send on a closed socket'),
       );
     }
-    this.sent.push({ data: data.slice(), port, address });
+    const datagram: SentDatagram = { data: data.slice(), port, address };
+    this.sent.push(datagram);
+    this.onSend?.(datagram, this);
     return Promise.resolve();
   }
 

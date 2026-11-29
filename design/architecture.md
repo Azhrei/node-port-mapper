@@ -32,6 +32,12 @@ classDiagram
     class NetworkTransport {
         <<interface>>
     }
+    class Clock {
+        <<interface>>
+    }
+    class Scheduler {
+        <<interface>>
+    }
     class MappingMemento {
         instanceId
         timestamp
@@ -46,6 +52,8 @@ classDiagram
     PCPClient --> NetworkTransport : injected
     NATPMPClient --> NetworkTransport : injected
     UPnPClient --> NetworkTransport : injected
+    NATPMPClient --> Clock : injected
+    NATPMPClient --> Scheduler : injected
 ```
 
 ## Planned feature documents
@@ -56,7 +64,7 @@ classDiagram
 | Core types, errors, transport, protocol API | `core-types-and-interfaces.md` | Built                              |
 | CI workflow (and npm provenance)            | `ci-and-release.md`            | CI built, release workflow pending |
 | Node network transport (dgram and http)     | not yet written                | Planned                            |
-| NAT-PMP client                              | `nat-pmp-client.md`            | Design in review                   |
+| NAT-PMP client                              | `nat-pmp-client.md`            | Built                              |
 | PCP client                                  | not yet written                | Planned                            |
 | UPnP client                                 | not yet written                | Planned                            |
 | PortManager and MappingMemento              | not yet written                | Planned                            |
