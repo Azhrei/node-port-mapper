@@ -71,3 +71,4 @@ classDiagram
 | UPnP client                                 | `upnp-client.md`               | Built                              |
 | PortManager and MappingMemento              | `port-manager.md`              | Built                              |
 | Operating system gateway locator            | `os-gateway-locator.md`        | Built                              |
+| UPnP IPv6 pinhole client                    | `upnp-ipv6-pinhole.md`         | Built                              |

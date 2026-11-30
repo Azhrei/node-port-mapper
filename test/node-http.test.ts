@@ -85,6 +85,24 @@ describe('NodeNetworkTransport.httpRequest', () => {
     await outcome;
   });
 
+  it('connects to a link local host with its zone', async () => {
+    const { api, start } = setup();
+    const outcome = start({ method: 'GET', url: 'http://[fe80::1]:5000/d.xml', zoneId: 'eth0' });
+
+    expect(api.requests[0]?.options).toMatchObject({ hostname: 'fe80::1%eth0' });
+    api.respond(0);
+    await outcome;
+  });
+
+  it('leaves the host alone without a zone', async () => {
+    const { api, start } = setup();
+    const outcome = start({ method: 'GET', url: 'http://[2001:db8::1]:5000/d.xml', zoneId: '' });
+
+    expect(api.requests[0]?.options).not.toHaveProperty('hostname');
+    api.respond(0);
+    await outcome;
+  });
+
   it('sends a UTF-8 body with an exact content length, and keeps caller header spelling', async () => {
     const { api, start } = setup();
     const outcome = start({

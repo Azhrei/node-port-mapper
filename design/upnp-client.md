@@ -15,7 +15,7 @@ This feature adds `UpnpClient`, an implementation of `ProtocolClient` for the UP
 
 ## Non-goals
 
-- IPv6 firewall pinholes (`WANIPv6FirewallControl`). That is a separate service with different actions and is left for a later feature.
+- IPv6 firewall pinholes (`WANIPv6FirewallControl`). That is a separate service with different actions, built as its own feature, see `design/upnp-ipv6-pinhole.md`.
 - Event subscriptions (GENA). Renewal is by polling, and the manager owns the schedule.
 - Discovering other devices or choosing among several gateways. The target names the gateway.
 - A general SOAP or UPnP library. Only the pieces IGD needs are built.
@@ -271,19 +271,9 @@ All with `npm test`, using the fake transport, `FakeClock`, and `FakeRandomSourc
 9. **Description text:** mappings are created with the caller's `description`, or `node-port-mapper` when none is given, so orphans are recognizable in a router page. Recommended.
 10. **Lease handling:** always request a lease of 1 to 604800 seconds, never 0 except for the 725 workaround, because version 2 rewrites 0 to 604800. Recommended.
 
-## IPv6 pinhole extension (not built)
+## IPv6 pinhole extension (built)
 
-Effort: moderate, about one more client class and its tests, and it needs the `WANIPv6FirewallControl:1` specification, which has not been supplied yet. IPv6 has no NAT, so the feature opens a firewall pinhole to a host that already has a global address, using `AddPinhole`, `UpdatePinhole`, `DeletePinhole`, `GetOutboundPinholeTimeout`, and `CheckPinholeWorking` on a separate service of the IGD version 2 device. The action details above are from memory of the standard and are not to be relied on until the specification is checked.
-
-Nothing built so far needs to change:
-
-- `xml.ts`, `ssdp.ts`, `soap.ts`, and `error-codes.ts` are reused as they are, with the pinhole error codes added to the table.
-- `selectService` already takes a preferred service type list, so it can select the firewall service.
-- `ProtocolClient` is unchanged. A pinhole is a `PortMapping` with `natProtocol` `upnp`, the host global address as `externalAddress`, a distinct id prefix, and the pinhole `UniqueID` and a `kind` of `pinhole` in `protocolData`. `protocolData` is already an open record, and the memento stores it untouched.
-- The endpoint cache key gains the address family, which is internal to `UpnpClient`.
-- `PortManager` selects by gateway family, so an IPv6 target would route to the pinhole client without a change to the renewal logic.
-
-The one open question is whether it is a second class (`UpnpPinholeClient`) or a mode of `UpnpClient`. A second class is recommended, so each stays small. It gets its own design document when the specification arrives.
+The extension was built as its own feature and is designed in `design/upnp-ipv6-pinhole.md`. It followed the plan recorded here, with one refinement: the discovery, SOAP, and error handling code moved out of `UpnpClient` into a shared `UpnpGatewayAccess` class so `UpnpPinholeClient` could reuse it, and a small `UpnpFamilyClient` routes IPv4 targets to `UpnpClient` and IPv6 targets to `UpnpPinholeClient` under the one `natProtocol` of `upnp`. `UpnpClient` itself is unchanged in behaviour and stays IPv4 only. `ProtocolClient` is unchanged, and the endpoint cache is per client, so it needs no family in its key.
 
 ## Verification against the specifications
 

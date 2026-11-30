@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NatPmpClient, PcpClient, UpnpClient, createDefaultClients } from '../src/index.js';
+import { NatPmpClient, PcpClient, UpnpFamilyClient, createDefaultClients } from '../src/index.js';
 import { FakeClock } from './doubles/fake-clock.js';
 import { FakeNetworkTransport } from './doubles/fake-network-transport.js';
 import { FakeRandomSource } from './doubles/fake-random-source.js';
@@ -18,6 +18,6 @@ describe('createDefaultClients', () => {
     expect(clients.map((client) => client.natProtocol)).toEqual(['pcp', 'nat-pmp', 'upnp']);
     expect(clients[0]).toBeInstanceOf(PcpClient);
     expect(clients[1]).toBeInstanceOf(NatPmpClient);
-    expect(clients[2]).toBeInstanceOf(UpnpClient);
+    expect(clients[2]).toBeInstanceOf(UpnpFamilyClient);
   });
 });

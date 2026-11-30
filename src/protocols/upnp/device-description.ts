@@ -8,6 +8,11 @@ export const WAN_SERVICE_TYPES = [
   'urn:schemas-upnp-org:service:WANPPPConnection:1',
 ] as const;
 
+/** The IPv6 firewall service that carries pinhole actions. */
+export const FIREWALL_SERVICE_TYPES = [
+  'urn:schemas-upnp-org:service:WANIPv6FirewallControl:1',
+] as const;
+
 export interface ServiceEndpoint {
   readonly serviceType: string;
   /** An absolute URL. */

@@ -33,6 +33,11 @@ export interface HttpRequest {
   readonly body?: string;
   /** Source interface address, for multihomed hosts. */
   readonly localAddress?: string;
+  /**
+   * Zone (scope) of a link local IPv6 host such as `eth0` in `fe80::1%eth0`. URLs cannot carry
+   * a zone, so it travels here and the transport applies it to the host it connects to.
+   */
+  readonly zoneId?: string;
   readonly signal?: AbortSignal;
   /** Limit for the whole request including the body. The transport supplies a default. */
   readonly timeoutMs?: number;

@@ -50,6 +50,12 @@ export { detectPcpServerReset } from './protocols/pcp/server-reset.js';
 
 export type { UpnpClientOptions } from './protocols/upnp/upnp-client.js';
 export { UpnpClient } from './protocols/upnp/upnp-client.js';
+export { UpnpFamilyClient } from './protocols/upnp/upnp-family-client.js';
+export type {
+  FirewallStatus,
+  UpnpPinholeClientOptions,
+} from './protocols/upnp/upnp-pinhole-client.js';
+export { UpnpPinholeClient } from './protocols/upnp/upnp-pinhole-client.js';
 
 export type {
   PortManagerEvent,

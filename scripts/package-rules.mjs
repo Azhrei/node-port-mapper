@@ -35,6 +35,8 @@ export const REQUIRED_EXPORTS = [
   'systemRandomSource',
   'systemScheduler',
   'UpnpClient',
+  'UpnpFamilyClient',
+  'UpnpPinholeClient',
   'validateMappingRequest',
 ];
 

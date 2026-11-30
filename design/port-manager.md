@@ -272,7 +272,7 @@ test/
   async-queue.test.ts, gateway-locator.test.ts, default-clients.test.ts, has-gateway-reset.test.ts
 ```
 
-`ProtocolClient` gains the optional `hasGatewayReset` method, and `createDefaultClients(deps)` builds the three real clients from the shared dependencies. `src/index.ts` exports the manager, memento, store, and locator types and the runtime classes, and `REQUIRED_EXPORTS` gains the runtime ones.
+`ProtocolClient` gains the optional `hasGatewayReset` method, and `createDefaultClients(deps)` builds the three real clients from the shared dependencies. Its `upnp` entry is a `UpnpFamilyClient`, so IPv6 targets get firewall pinholes (see `design/upnp-ipv6-pinhole.md`). `src/index.ts` exports the manager, memento, store, and locator types and the runtime classes, and `REQUIRED_EXPORTS` gains the runtime ones.
 
 ## Test plan
 

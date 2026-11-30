@@ -87,7 +87,7 @@ const pcp = new PcpClient({
 });
 ```
 
-UPnP discovers the gateway itself (unicast and multicast SSDP), so it needs no gateway port. It supports IPv4 only. It keeps a small in-memory cache of the control endpoint per gateway, and it also offers `listMappings(target)`, which lists the mappings this machine holds on the router:
+UPnP discovers the gateway itself (unicast and multicast SSDP), so it needs no gateway port. It supports IPv4 only (IPv6 is below). It keeps a small in-memory cache of the control endpoint per gateway, and it also offers `listMappings(target)`, which lists the mappings this machine holds on the router:
 
 ```ts
 import { UpnpClient } from '@azhrei/node-port-mapper';
@@ -101,6 +101,26 @@ const upnp = new UpnpClient({
 ```
 
 ### PortManager
+
+IPv6 has no NAT, so UPnP over IPv6 opens a firewall pinhole to your host instead of mapping a port. `UpnpPinholeClient` does that through the gateway `WANIPv6FirewallControl:1` service. A pinhole is a `PortMapping` whose `externalPort` equals its `internalPort` and whose `externalAddress` is your global address. Its `protocolData` holds `kind: 'pinhole'` and the gateway `uniqueId`. Pinholes last at most 86400 seconds, they cannot be listed, and an unauthenticated client may only open ports from 1024 up on its own address (otherwise the router answers 606 and you get `PERMISSION_DENIED`):
+
+```ts
+const pinholes = new UpnpPinholeClient({
+  transport: new NodeNetworkTransport(),
+  clock: systemClock,
+  scheduler: systemScheduler,
+});
+const target = { interfaceAddress: '2001:db8::50', gatewayAddress: 'fe80::1%eth0' };
+if (await pinholes.probe(target)) {
+  const pinhole = await pinholes.addMapping(target, {
+    internalPort: 8080,
+    protocol: 'TCP',
+    lifetimeSeconds: 3600,
+  });
+}
+```
+
+You rarely need the class directly: `PortManager` (below) routes IPv4 targets to `UpnpClient` and IPv6 targets to `UpnpPinholeClient`.
 
 `PortManager` is the object most applications use. It probes PCP, NAT-PMP, and UPnP, uses the best one that answers, keeps every mapping renewed on the RFC 6887 schedule, tells you when a mapping changed or was lost, and can restore mappings after a crash. You give it the target with a locator. `StaticGatewayLocator` takes the addresses you configure. `OsGatewayLocator` reads the default route from the operating system (Linux, macOS, and Windows, IPv4 or IPv6), so `new OsGatewayLocator()` replaces the static one below:
 
@@ -148,7 +168,7 @@ console.log(manager.getMapping(mapping.id)?.externalPort);
 await manager.stop();
 ```
 
-To try a single protocol against your own router from a checkout, run `npm run build` and then `node scripts/try-nat-pmp.mjs <interface-address> <gateway-address>`, `scripts/try-pcp.mjs` for PCP, or `scripts/try-upnp.mjs` for UPnP. It only reads unless you add `--add`, which creates a short-lived mapping and removes it again.
+To try a single protocol against your own router from a checkout, run `npm run build` and then `node scripts/try-nat-pmp.mjs <interface-address> <gateway-address>`, `scripts/try-pcp.mjs` for PCP, `scripts/try-upnp.mjs` for UPnP, `scripts/try-upnp-pinhole.mjs` for IPv6 pinholes, or `scripts/try-gateway-locator.mjs` to see what the operating system locator finds. It only reads unless you add `--add`, which creates a short-lived mapping and removes it again.
 
 Exports:
 
@@ -158,7 +178,7 @@ Exports:
 - **Transport:** `NodeNetworkTransport` implements `NetworkTransport` with `node:dgram` and `node:http`. It binds UDP sockets to a chosen interface and turns every failure into a `PortMappingError`.
 - **NAT-PMP:** `NatPmpClient`, `NatPmpClientOptions`, `RetryPolicy`, and the reset helpers `detectGatewayReset` and `epochObservationOf`.
 - **PCP:** `PcpClient`, `PcpClientOptions`, `RandomSource` with `systemRandomSource`, and `detectPcpServerReset`. `RetryPolicy` gains `maxDelayMs` and `jitter`, and `PortMappingError` gains `retryAfterSeconds`.
-- **UPnP:** `UpnpClient` and `UpnpClientOptions`. `UdpSocketOptions` gains `multicastTtl`.
+- **UPnP:** `UpnpClient` and `UpnpClientOptions`, `UpnpPinholeClient` with `UpnpPinholeClientOptions` and `FirewallStatus`, and `UpnpFamilyClient`, which routes by address family. `UdpSocketOptions` gains `multicastTtl`.
 - **Manager:** `PortManager` with `PortManagerOptions`, `StartOptions`, `StartResult`, `PortManagerEvent`, and `RecoveryReport`. `MappingMemento` with `parseMemento`, `MementoStore` with `InMemoryMementoStore` and `JsonFileMementoStore` (and its `FileApi`, default `nodeFileApi`), `GatewayLocator` with `StaticGatewayLocator` and `OsGatewayLocator` (with its `CommandRunner` and `InterfaceTable` seams), and `createDefaultClients`. `ProtocolClient` gains the optional `hasGatewayReset`.
 - **Helpers:** `createMappingId` and `validateMappingRequest`.
 

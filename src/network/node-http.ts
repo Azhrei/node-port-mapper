@@ -21,6 +21,14 @@ function flattenHeaders(headers: IncomingHttpHeaders): Record<string, string> {
   return flat;
 }
 
+/** Node merges these over the URL, and `hostname` wins over `host`, so the zone goes there. */
+function zoneOptions(url: URL, zoneId: string | undefined): { hostname?: string } {
+  if (zoneId === undefined || zoneId === '') {
+    return {};
+  }
+  return { hostname: `${url.hostname.replace(/^\[|\]$/g, '')}%${zoneId}` };
+}
+
 function hasHeader(headers: Record<string, string | number>, name: string): boolean {
   return Object.keys(headers).some((key) => key.toLowerCase() === name);
 }
@@ -154,6 +162,7 @@ export function sendHttpRequest(
           headers,
           agent: false,
           ...(request.localAddress === undefined ? {} : { localAddress: request.localAddress }),
+          ...zoneOptions(url, request.zoneId),
         },
         onResponse,
       );

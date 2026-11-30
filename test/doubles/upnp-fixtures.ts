@@ -8,6 +8,8 @@ export const WAN_IP_2 = 'urn:schemas-upnp-org:service:WANIPConnection:2';
 export const WAN_IP_1 = 'urn:schemas-upnp-org:service:WANIPConnection:1';
 export const WAN_PPP_1 = 'urn:schemas-upnp-org:service:WANPPPConnection:1';
 
+export const FIREWALL_1 = 'urn:schemas-upnp-org:service:WANIPv6FirewallControl:1';
+
 export interface ServiceSpec {
   readonly type: string;
   readonly controlUrl: string;
@@ -96,3 +98,15 @@ export function searchResponse(options: {
     ].join('\r\n'),
   );
 }
+
+/** An IGD:2 description whose WANConnectionDevice carries the IPv6 firewall service. */
+export const firewallDescription = (controlUrl = '/ctl/IPv6Fw'): string =>
+  description({
+    igdType: IGD2,
+    connections: [
+      [
+        { type: WAN_IP_2, controlUrl: '/ctl/IPConn' },
+        { type: FIREWALL_1, controlUrl },
+      ],
+    ],
+  });
