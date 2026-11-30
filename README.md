@@ -102,7 +102,7 @@ const upnp = new UpnpClient({
 
 ### PortManager
 
-`PortManager` is the object most applications use. It probes PCP, NAT-PMP, and UPnP, uses the best one that answers, keeps every mapping renewed on the RFC 6887 schedule, tells you when a mapping changed or was lost, and can restore mappings after a crash. You give it the target, because Node cannot read the default route portably:
+`PortManager` is the object most applications use. It probes PCP, NAT-PMP, and UPnP, uses the best one that answers, keeps every mapping renewed on the RFC 6887 schedule, tells you when a mapping changed or was lost, and can restore mappings after a crash. You give it the target with a locator. `StaticGatewayLocator` takes the addresses you configure. `OsGatewayLocator` reads the default route from the operating system (Linux, macOS, and Windows, IPv4 or IPv6), so `new OsGatewayLocator()` replaces the static one below:
 
 ```ts
 import {
@@ -159,7 +159,7 @@ Exports:
 - **NAT-PMP:** `NatPmpClient`, `NatPmpClientOptions`, `RetryPolicy`, and the reset helpers `detectGatewayReset` and `epochObservationOf`.
 - **PCP:** `PcpClient`, `PcpClientOptions`, `RandomSource` with `systemRandomSource`, and `detectPcpServerReset`. `RetryPolicy` gains `maxDelayMs` and `jitter`, and `PortMappingError` gains `retryAfterSeconds`.
 - **UPnP:** `UpnpClient` and `UpnpClientOptions`. `UdpSocketOptions` gains `multicastTtl`.
-- **Manager:** `PortManager` with `PortManagerOptions`, `StartOptions`, `StartResult`, `PortManagerEvent`, and `RecoveryReport`. `MappingMemento` with `parseMemento`, `MementoStore` with `InMemoryMementoStore` and `JsonFileMementoStore` (and its `FileApi`, default `nodeFileApi`), `GatewayLocator` with `StaticGatewayLocator`, and `createDefaultClients`. `ProtocolClient` gains the optional `hasGatewayReset`.
+- **Manager:** `PortManager` with `PortManagerOptions`, `StartOptions`, `StartResult`, `PortManagerEvent`, and `RecoveryReport`. `MappingMemento` with `parseMemento`, `MementoStore` with `InMemoryMementoStore` and `JsonFileMementoStore` (and its `FileApi`, default `nodeFileApi`), `GatewayLocator` with `StaticGatewayLocator` and `OsGatewayLocator` (with its `CommandRunner` and `InterfaceTable` seams), and `createDefaultClients`. `ProtocolClient` gains the optional `hasGatewayReset`.
 - **Helpers:** `createMappingId` and `validateMappingRequest`.
 
 ## Development

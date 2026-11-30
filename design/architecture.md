@@ -70,3 +70,4 @@ classDiagram
 | PCP client                                  | `pcp-client.md`                | Built                              |
 | UPnP client                                 | `upnp-client.md`               | Built                              |
 | PortManager and MappingMemento              | `port-manager.md`              | Built                              |
+| Operating system gateway locator            | `os-gateway-locator.md`        | Built                              |

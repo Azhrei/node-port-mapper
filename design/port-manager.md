@@ -14,7 +14,7 @@ This feature adds the top of the library: `PortManager` picks the best protocol 
 
 ## Non-goals
 
-- Finding the default gateway and the local interface address from the operating system. Node has no portable API for it. This design adds a `GatewayLocator` seam and a locator that returns a configured target. An operating system locator (parsing `ip route`, `route`, or `netstat` output through an injected command runner) is its own small feature, listed under follow-ups.
+- Finding the default gateway and the local interface address from the operating system. Node has no portable API for it. This design adds a `GatewayLocator` seam and a locator that returns a configured target. An operating system locator (parsing `ip route`, `route`, or `netstat` output through an injected command runner) is its own feature, now built, see `design/os-gateway-locator.md`.
 - Managing several gateways or several interfaces at once. One `PortManager` serves one target. An application with several interfaces creates several managers.
 - Listening for PCP multicast announcements or UPnP events.
 - Cross-process coordination. Two processes managing mappings on the same host are separate instances with separate mementos.
@@ -298,7 +298,7 @@ All with `npm test`. `FakeProtocolClient` scripts every outcome and records call
 5. **Events through `subscribe` with a discriminated union,** instead of `EventEmitter`. Recommended.
 6. **Duplicate protocol and internal port rejected** instead of silently changing the mapping. Recommended.
 7. **One manager per target,** with the target supplied by a `GatewayLocator`. A configured `StaticGatewayLocator` ships now. Recommended.
-8. **Follow-up feature:** an operating system `GatewayLocator` that reads the routing table through an injected command runner. It will be designed separately because Linux, macOS, and Windows differ and the parsing deserves its own review. Recommended.
+8. **Follow-up feature, now built:** an operating system `GatewayLocator` that reads the routing table through injected seams, designed in `design/os-gateway-locator.md`. Recommended.
 9. **Memento as a plain JSON snapshot,** `version`, `instanceId`, `createdAtMs`, and the mappings, with `parseMemento` validating every load. Recommended.
 10. **Recovery default is `adopt`,** with `release` available. Recommended.
 11. **Ship `JsonFileMementoStore`** with an injected `FileApi` and timestamped snapshot files (no rename), in this feature. Proposed by the owner in place of a temporary file and rename, because it avoids replacing a file on Windows. Crash recovery is a core goal and the file store is what makes it real.

@@ -50,6 +50,7 @@ describe('PortMappingErrorCode', () => {
   it('has the documented set of codes, each equal to its key', () => {
     expect(Object.keys(PortMappingErrorCode).sort()).toEqual([
       'ABORTED',
+      'GATEWAY_NOT_FOUND',
       'INVALID_ARGUMENT',
       'INVALID_RESPONSE',
       'NETWORK_ERROR',
@@ -76,6 +77,7 @@ describe('PortMappingErrorCode', () => {
       | 'PERMISSION_DENIED'
       | 'PORT_IN_USE'
       | 'QUOTA_EXCEEDED'
+      | 'GATEWAY_NOT_FOUND'
       | 'ROUTER_ERROR'
     >();
   });

@@ -19,6 +19,8 @@ export const PortMappingErrorCode = {
   PORT_IN_USE: 'PORT_IN_USE',
   /** The gateway is out of resources or the client hit its mapping limit. */
   QUOTA_EXCEEDED: 'QUOTA_EXCEEDED',
+  /** The operating system reports no default route, or no usable address on its interface. */
+  GATEWAY_NOT_FOUND: 'GATEWAY_NOT_FOUND',
   /** Any other failure the gateway reported. The raw code is in `protocolCode`. */
   ROUTER_ERROR: 'ROUTER_ERROR',
 } as const;
