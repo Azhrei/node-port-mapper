@@ -124,7 +124,7 @@ const manager = new PortManager({
     interfaceAddress: '192.168.1.20',
     gatewayAddress: '192.168.1.1',
   }),
-  store: new JsonFileMementoStore({ path: './mappings.json' }),
+  store: new JsonFileMementoStore({ directory: './port-mapper-state' }),
 });
 
 manager.subscribe((event) => {
@@ -139,6 +139,10 @@ const mapping = await manager.addMapping({
   lifetimeSeconds: 3600,
 });
 console.log(mapping.externalAddress, mapping.externalPort);
+
+// The gateway may move a mapping to another port when it renews it. Listen for `mapping-changed`,
+// or ask again. The id from addMapping keeps working, both here and in removeMapping.
+console.log(manager.getMapping(mapping.id)?.externalPort);
 
 // Removes the mappings and clears the store. `{ removeMappings: false }` keeps them for the next run.
 await manager.stop();

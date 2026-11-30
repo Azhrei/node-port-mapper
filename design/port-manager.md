@@ -141,7 +141,7 @@ A single `subscribe` function returns an unsubscribe function, like `onMessage` 
 | `gateway-reset`     | the gateway restarted (with its `natProtocol`), so every mapping is being recreated now                                                                                                 |
 | `error`             | a background failure that has no caller (an `Error`, with the `mappingId` when there is one), for example a failed renewal attempt, a failed save, or a mapping `stop` could not remove |
 
-`mapping-changed` carries both `previous` and `mapping`. A renewal that moves a mapping to another external port changes its `id` (the id contains the external port), so `getMappings()` and later events show the new id and `removeMapping` takes it. Listener exceptions are caught and ignored so one bad subscriber cannot stop renewals.
+`mapping-changed` carries both `previous` and `mapping`. A renewal that moves a mapping to another external port changes its `id` (the id contains the external port), so `getMappings()` and later events show the new id. The manager keeps a link from every earlier id to the current one, so the id returned by `addMapping` stays valid: `getMapping(id)` returns the current grant, and `removeMapping(id)` removes the mapping. Removing, losing, or stopping a mapping drops every link to it, and a mapping that moves back to an id it had drops that link. `mapping-changed` is how an application learns that it must use a different external port. Listener exceptions are caught and ignored so one bad subscriber cannot stop renewals.
 
 ## Protocol selection
 
@@ -218,6 +218,7 @@ interface MappingMemento {
   readonly instanceId: string; // 128 random bits as hex, from RandomSource
   readonly createdAtMs: number; // when the snapshot was taken
   readonly mappings: readonly PortMapping[];
+  readonly links: Readonly<Record<string, string>>; // earlier id to current id
 }
 
 interface MementoStore {
@@ -232,7 +233,7 @@ interface MementoStore {
 - `parseMemento(value: unknown): MappingMemento` validates everything read from outside (version, types, port ranges, protocol values, string lengths) and throws `INVALID_ARGUMENT` with a precise message. A store always passes loaded data through it, because a file on disk is untrusted and may be corrupt or from another version.
 - With a store configured, the manager saves after every change to the managed set (add, remove, renew, lost). Saves are queued so they never interleave and each writes the latest state. A failing save emits `error` and does not fail the operation that caused it.
 - `InMemoryMementoStore` holds one snapshot and is the test double and a simple default.
-- `JsonFileMementoStore` writes JSON to a path through an injected `FileApi` seam (`readText`, `writeText`, `rename`, and `remove`): write `<path>.tmp` in the same directory and flush it, then rename it over the target, so a crash mid-write never leaves a half-written file. `nodeFileApi` is the default, built on `node:fs/promises` with mode 0600, and tests use `FakeFileApi` and, for the real implementation, a temporary directory. A missing file means no memento. A file that fails `parseMemento` is reported as an error and is not deleted.
+- `JsonFileMementoStore` keeps snapshots as `<baseName>.<timestamp>.json` files in a directory, through an injected `FileApi` seam (`readText`, `writeText`, `remove`, `list`, and `makeDirectory`). The timestamp is milliseconds, zero padded to 15 digits, and is never earlier than the newest existing file plus one, so the newest name is always the latest save even if the clock goes backwards. A save writes the new file and flushes it, and only then deletes the older ones. A file that cannot be deleted is removed by a later save. Nothing is renamed or overwritten, so a crash mid-write cannot damage the previous snapshot, and no platform has to replace a file that another program holds open. `load` uses the newest file that parses and falls back to an older one when the newest is damaged. When files exist but none parses it rejects, and it never deletes a file. `nodeFileApi` is the default, built on `node:fs/promises` with mode 0600, and tests use `FakeFileApi` and, for the real implementation, a temporary directory. An empty or missing directory means no memento.
 
 ### Recovery
 
@@ -283,7 +284,7 @@ All with `npm test`. `FakeProtocolClient` scripts every outcome and records call
 - **Gateway reset:** a reset on one renewal renews every other mapping at once and emits `gateway-reset` once.
 - **Concurrency:** a removal during a renewal wins and aborts it, two renewals never overlap on one mapping, and event order is stable.
 - **Memento:** a snapshot is a deep copy, round trips through `JSON.stringify` and `parseMemento`, and parsing rejects every kind of corrupt input without throwing anything but `PortMappingError`.
-- **Stores:** the in-memory store, and the file store with the fake `FileApi` including a crash between the temporary write and the rename, a corrupt file, and a missing file.
+- **Stores:** the in-memory store, and the file store with the fake `FileApi` including a crash that leaves a cut-short newest file, leftovers from failed deletes, a backwards clock, several files at once, and a missing directory.
 - **Recovery:** `adopt` and `release` with successes and failures mixed, a memento for another gateway skipped, and the report contents.
 - **Stop:** removes and clears by default, or leaves the memento saved with `removeMappings: false`.
 - **Loopback integration:** `PortManager` with `NodeNetworkTransport` against the loopback fake gateway from the NAT-PMP tests, through add, a renewal on the fake clock, a simulated gateway restart, and recovery from a memento into a fresh manager.
@@ -300,16 +301,17 @@ All with `npm test`. `FakeProtocolClient` scripts every outcome and records call
 8. **Follow-up feature:** an operating system `GatewayLocator` that reads the routing table through an injected command runner. It will be designed separately because Linux, macOS, and Windows differ and the parsing deserves its own review. Recommended.
 9. **Memento as a plain JSON snapshot,** `version`, `instanceId`, `createdAtMs`, and the mappings, with `parseMemento` validating every load. Recommended.
 10. **Recovery default is `adopt`,** with `release` available. Recommended.
-11. **Ship `JsonFileMementoStore`** with an injected `FileApi` and atomic rename, in this feature. Recommended, since crash recovery is a core goal and the file store is what makes it real.
+11. **Ship `JsonFileMementoStore`** with an injected `FileApi` and timestamped snapshot files (no rename), in this feature. Proposed by the owner in place of a temporary file and rename, because it avoids replacing a file on Windows. Crash recovery is a core goal and the file store is what makes it real.
 12. **`stop()` removes mappings and clears the store by default.** Recommended.
 13. **Honor `retryAfterSeconds`** on a failed renewal, and fail a repeated `addMapping` for the same protocol and internal port fast while the hold-down lasts. This needs the optional `retryAfterSeconds` field on `PortMappingError` (see `design/pcp-client.md`, decision 10). Recommended.
+14. **Ids stay valid after a port change:** the manager links every earlier id of a mapping to its current id, persists the links in the memento, and accepts any of them in `removeMapping` and `getMapping`. Accepted by the owner.
 
 ## Verification against the specifications
 
 - RFC 6887 section 11.2.1 gives the renewal schedule used above. RFC 6887 section 8.5 gives the epoch rule, which `detectPcpServerReset` implements, so the epoch check is the right reset trigger for PCP too (with its own tolerances, different from NAT-PMP).
 - Error replies carry a lifetime that acts as a hold-down (RFC 6887 section 7.3), which is why `retryAfterSeconds` exists.
 - Renewal times are rounded up to whole milliseconds, like every other time in the library, and the schedule is a pure function (`nextRenewalAtMs`) so its windows are tested directly.
-- Unchanged and still open: behavior of `rename` over an existing file on Windows, for the file store. Node's `fs.rename` replaces atomically on POSIX and generally on Windows, but this needs a check on the owner's machine.
+- Windows: replacing a file that another program holds open can fail with `EPERM` or `EACCES`, and Windows does not guarantee an atomic replace. The file store therefore never replaces a file. Deleting an old snapshot can fail the same way, which is harmless because the next save deletes it.
 
 ## References
 

@@ -22,6 +22,7 @@ const memento: MappingMemento = {
   instanceId: '0123456789abcdef0123456789abcdef',
   createdAtMs: 2_000,
   mappings: [mapping],
+  links: { 'pcp/192.168.1.1/TCP/7000': mapping.id },
 };
 
 function clone(): Record<string, unknown> {
@@ -40,7 +41,7 @@ describe('parseMemento', () => {
   });
 
   it('accepts an empty snapshot and a mapping with no optional fields', () => {
-    expect(parseMemento({ ...clone(), mappings: [] }).mappings).toEqual([]);
+    expect(parseMemento({ ...clone(), mappings: [], links: {} }).mappings).toEqual([]);
     const bare = withMapping((value) => {
       delete value['externalAddress'];
       delete value['description'];
@@ -49,6 +50,35 @@ describe('parseMemento', () => {
     const parsed = parseMemento(bare).mappings[0];
     expect(parsed).toBeDefined();
     expect(Object.keys(parsed ?? {})).not.toContain('description');
+  });
+
+  it.each([
+    ['links that are not an object', { ...clone(), links: [] }, /links must be an object/],
+    ['no links', { ...clone(), links: undefined }, /links must be an object/],
+    [
+      'a link to nothing',
+      { ...clone(), links: { old: 'missing' } },
+      /point at the id of a mapping/,
+    ],
+    ['a link to a non-string', { ...clone(), links: { old: 5 } }, /point at the id of a mapping/],
+    [
+      'a link that is itself a mapping id',
+      { ...clone(), links: { [mapping.id]: mapping.id } },
+      /also the id of a mapping/,
+    ],
+    ['an empty link id', { ...clone(), links: { '': mapping.id } }, /empty or oversized/],
+  ])('rejects %s', (_name, value, message) => {
+    expect(() => parseMemento(value)).toThrow(message);
+  });
+
+  it('keeps a link named like an object prototype key as plain data', () => {
+    const value = clone();
+    value['links'] = JSON.parse(`{"__proto__": "${mapping.id}"}`) as Record<string, string>;
+
+    const parsed = parseMemento(value);
+
+    expect(Object.keys(parsed.links)).toEqual(['__proto__']);
+    expect(Object.getPrototypeOf(parsed.links)).toBe(Object.prototype);
   });
 
   it('accepts a permanent mapping (lifetime 0) and the largest lifetime', () => {

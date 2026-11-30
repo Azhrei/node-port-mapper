@@ -9,6 +9,11 @@ export interface MappingMemento {
   /** When the snapshot was taken, in epoch milliseconds. */
   readonly createdAtMs: number;
   readonly mappings: readonly PortMapping[];
+  /**
+   * Older ids of mappings whose external port changed, each pointing at the id the mapping
+   * has now. Lets an application keep using the id it first received.
+   */
+  readonly links: Readonly<Record<string, string>>;
 }
 
 const MAX_MAPPINGS = 10_000;
@@ -152,5 +157,26 @@ export function parseMemento(value: unknown): MappingMemento {
     seen.add(mapping.id);
     return mapping;
   });
-  return { version: 1, instanceId, createdAtMs, mappings };
+
+  const rawLinks = value['links'];
+  if (!isRecord(rawLinks)) {
+    throw invalid('links must be an object');
+  }
+  const linkEntries = Object.entries(rawLinks);
+  if (linkEntries.length > MAX_MAPPINGS) {
+    throw invalid(`links has more than ${String(MAX_MAPPINGS)} entries`);
+  }
+  for (const [from, to] of linkEntries) {
+    if (from.length === 0 || from.length > MAX_STRING) {
+      throw invalid('a link has an empty or oversized id');
+    }
+    if (typeof to !== 'string' || !seen.has(to)) {
+      throw invalid(`link ${from} must point at the id of a mapping`);
+    }
+    if (seen.has(from)) {
+      throw invalid(`link ${from} is also the id of a mapping`);
+    }
+  }
+  const links = Object.fromEntries(linkEntries) as Record<string, string>;
+  return { version: 1, instanceId, createdAtMs, mappings, links };
 }

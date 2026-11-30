@@ -142,6 +142,8 @@ export class PortManager {
   private readonly minGapMs: number;
 
   private readonly entries = new Map<string, Entry>();
+  /** Earlier ids of mappings whose external port changed, each pointing at the current id. */
+  private readonly links = new Map<string, string>();
   private readonly pendingSlots = new Set<string>();
   /** Hold-downs from failed requests that said how long the failure lasts, by slot. */
   private readonly holdDowns = new Map<string, { untilMs: number; error: PortMappingError }>();
@@ -295,9 +297,13 @@ export class PortManager {
     }
   }
 
-  /** Removes a mapping from the gateway and stops renewing it. Rejects if the gateway refuses. */
+  /**
+   * Removes a mapping from the gateway and stops renewing it. `id` is the current id or any
+   * earlier one, so removing by the id from `addMapping` still works after the port changed.
+   * Rejects if the gateway refuses.
+   */
   async removeMapping(id: string, options: CallOptions = {}): Promise<void> {
-    const entry = this.entries.get(id);
+    const entry = this.resolve(id);
     if (entry === undefined) {
       throw invalid(`no managed mapping has id ${id}`);
     }
@@ -317,7 +323,7 @@ export class PortManager {
       this.schedule(entry);
       throw error;
     }
-    this.entries.delete(entry.mapping.id);
+    this.forget(entry);
     this.emit({ type: 'mapping-removed', mapping: entry.mapping });
     await this.save();
   }
@@ -325,6 +331,14 @@ export class PortManager {
   /** The mappings now managed, with their latest grants. */
   getMappings(): readonly PortMapping[] {
     return [...this.entries.values()].map((entry) => entry.mapping);
+  }
+
+  /**
+   * The current grant of a mapping, found by its current id or by any id it has had. An
+   * application can keep the id it received from `addMapping` and ask here for the port now.
+   */
+  getMapping(id: string): PortMapping | undefined {
+    return this.resolve(id)?.mapping;
   }
 
   /** A snapshot that can be saved and restored later. It shares nothing with live state. */
@@ -335,6 +349,7 @@ export class PortManager {
       instanceId: this.instance,
       createdAtMs: this.clock.nowMs(),
       mappings: this.getMappings(),
+      links: Object.fromEntries(this.links),
     });
   }
 
@@ -352,7 +367,7 @@ export class PortManager {
     const signal = this.within(options.signal);
     const results: RecoveryResult[] = [];
     for (const old of memento.mappings) {
-      results.push(await this.recoverOne(old, policy, target, signal));
+      results.push(await this.recoverOne(old, policy, target, signal, memento.links));
     }
     await this.save();
     return { policy, results };
@@ -392,7 +407,7 @@ export class PortManager {
           entry.removing = true;
           try {
             await entry.client.removeMapping(entry.mapping);
-            this.entries.delete(entry.mapping.id);
+            this.forget(entry);
             this.emit({ type: 'mapping-removed', mapping: entry.mapping });
           } catch (error) {
             this.emit({ type: 'error', error: toError(error), mappingId: entry.mapping.id });
@@ -414,6 +429,7 @@ export class PortManager {
     await this.saves.idle();
     // Whatever is left on the gateway now belongs to the snapshot, not to this manager.
     this.entries.clear();
+    this.links.clear();
     this.holdDowns.clear();
   }
 
@@ -424,6 +440,39 @@ export class PortManager {
     return signal === undefined
       ? this.lifetime.signal
       : AbortSignal.any([signal, this.lifetime.signal]);
+  }
+
+  /** The entry with this current id, or the one an earlier id now points at. */
+  private resolve(id: string): Entry | undefined {
+    const direct = this.entries.get(id);
+    if (direct !== undefined) {
+      return direct;
+    }
+    const current = this.links.get(id);
+    return current === undefined ? undefined : this.entries.get(current);
+  }
+
+  /** After a mapping moved from `from` to `to`: everything that led to `from` leads to `to`. */
+  private repoint(from: string, to: string): void {
+    for (const [key, value] of [...this.links]) {
+      if (value === from) {
+        this.links.set(key, to);
+      }
+    }
+    this.links.set(from, to);
+    // `to` is a real id again, for example when the port moved back.
+    this.links.delete(to);
+  }
+
+  /** Drops an entry and every id that pointed at it. */
+  private forget(entry: Entry): void {
+    const id = entry.mapping.id;
+    this.entries.delete(id);
+    for (const [from, to] of [...this.links]) {
+      if (to === id) {
+        this.links.delete(from);
+      }
+    }
   }
 
   private requireStarted(): { target: GatewayTarget; selection: Selection } {
@@ -572,7 +621,7 @@ export class PortManager {
     if (entry.removing || this.entries.get(entry.mapping.id) !== entry) {
       return;
     }
-    this.entries.delete(entry.mapping.id);
+    this.forget(entry);
     this.cancelTimer(entry);
     this.emit({ type: 'mapping-lost', mapping: entry.mapping });
     void this.save();
@@ -617,6 +666,7 @@ export class PortManager {
     if (renewed.id !== previous.id) {
       this.entries.delete(previous.id);
       this.entries.set(renewed.id, entry);
+      this.repoint(previous.id, renewed.id);
     }
     entry.mapping = renewed;
     entry.attempt = 0;
@@ -649,6 +699,7 @@ export class PortManager {
     policy: RecoveryPolicy,
     target: GatewayTarget,
     signal: AbortSignal,
+    links: Readonly<Record<string, string>>,
   ): Promise<RecoveryResult> {
     if (!sameTarget(old.target, target)) {
       return {
@@ -657,7 +708,7 @@ export class PortManager {
         error: invalid(`mapping ${old.id} belongs to another gateway or interface`),
       };
     }
-    if (this.entries.has(old.id)) {
+    if (this.resolve(old.id) !== undefined) {
       return {
         id: old.id,
         outcome: 'skipped',
@@ -690,6 +741,14 @@ export class PortManager {
       }
       const renewed = await client.renewMapping(old, { signal });
       this.track(renewed, client);
+      if (renewed.id !== old.id) {
+        this.repoint(old.id, renewed.id);
+      }
+      for (const [from, to] of Object.entries(links)) {
+        if (to === old.id && from !== renewed.id) {
+          this.links.set(from, renewed.id);
+        }
+      }
       this.emit({ type: 'mapping-added', mapping: renewed });
       return { id: old.id, outcome: 'adopted' };
     } catch (error) {

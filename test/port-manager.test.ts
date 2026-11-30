@@ -526,10 +526,8 @@ describe('PortManager renewal', () => {
     expect(only('mapping-changed')[0]?.previous.externalPort).toBe(8080);
     expect(only('mapping-changed')[0]?.mapping.externalPort).toBe(9999);
     expect(manager.getMappings().map((m) => m.id)).toEqual(['nat-pmp/192.168.1.1/TCP/9999']);
-    await expect(manager.removeMapping(first.id)).rejects.toMatchObject({
-      code: 'INVALID_ARGUMENT',
-    });
-    await expect(manager.removeMapping('nat-pmp/192.168.1.1/TCP/9999')).resolves.toBeUndefined();
+    // The id from addMapping still names it.
+    await expect(manager.removeMapping(first.id)).resolves.toBeUndefined();
   });
 
   it('emits mapping-changed when the external address differs', async () => {
@@ -782,6 +780,7 @@ describe('PortManager.recover and start recovery', () => {
       instanceId: 'a'.repeat(32),
       createdAtMs: START_MS - 10,
       mappings,
+      links: {},
     };
   }
 
@@ -1037,5 +1036,155 @@ describe('PortManager.stop', () => {
     await expect(manager.addMapping(request)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await manager.start();
     await expect(manager.addMapping(request)).resolves.toBeDefined();
+  });
+});
+
+describe('PortManager stable ids', () => {
+  const MOVED = 'nat-pmp/192.168.1.1/TCP/9999';
+  const moveTo =
+    (clock: FakeClock, port: number) =>
+    (mapping: PortMapping): Promise<PortMapping> =>
+      Promise.resolve({
+        ...regrant(clock, mapping),
+        externalPort: port,
+        id: `nat-pmp/192.168.1.1/TCP/${String(port)}`,
+      });
+
+  it('finds a mapping by the id it was first given after its port changed', async () => {
+    const { manager, pmp, clock, random } = await started();
+    random.enqueueFraction(0).enqueueFraction(0);
+    const first = await manager.addMapping(request);
+    pmp.renewHandler = moveTo(clock, 9999);
+
+    await clock.advanceMsAsync(500_000);
+
+    expect(manager.getMapping(first.id)?.externalPort).toBe(9999);
+    expect(manager.getMapping(MOVED)?.externalPort).toBe(9999);
+    expect(manager.getMapping('unknown')).toBeUndefined();
+    expect(manager.getMappings().map((m) => m.id)).toEqual([MOVED]);
+  });
+
+  it('removes through the first id, and that removes the mapping under its new id', async () => {
+    const { manager, pmp, clock, random } = await started();
+    random.enqueueFraction(0).enqueueFraction(0);
+    const first = await manager.addMapping(request);
+    pmp.renewHandler = moveTo(clock, 9999);
+    await clock.advanceMsAsync(500_000);
+
+    await manager.removeMapping(first.id);
+
+    expect(pmp.removes.at(-1)?.mapping.id).toBe(MOVED);
+    expect(manager.getMappings()).toEqual([]);
+    expect(manager.getMapping(first.id)).toBeUndefined();
+    await expect(manager.removeMapping(first.id)).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT',
+    });
+  });
+
+  it('follows a chain of moves, and every earlier id still works', async () => {
+    const { manager, pmp, clock, random } = await started();
+    for (let i = 0; i < 3; i += 1) {
+      random.enqueueFraction(0);
+    }
+    const first = await manager.addMapping(request);
+    pmp.renewHandler = moveTo(clock, 9001);
+    await clock.advanceMsAsync(500_000);
+    pmp.renewHandler = moveTo(clock, 9002);
+    await clock.advanceMsAsync(500_000);
+
+    expect(manager.getMapping(first.id)?.externalPort).toBe(9002);
+    expect(manager.getMapping('nat-pmp/192.168.1.1/TCP/9001')?.externalPort).toBe(9002);
+    expect(manager.createMemento().links).toEqual({
+      [first.id]: 'nat-pmp/192.168.1.1/TCP/9002',
+      'nat-pmp/192.168.1.1/TCP/9001': 'nat-pmp/192.168.1.1/TCP/9002',
+    });
+  });
+
+  it('drops the link when the port moves back to an id it had', async () => {
+    const { manager, pmp, clock, random } = await started();
+    random.enqueueFraction(0).enqueueFraction(0).enqueueFraction(0);
+    const first = await manager.addMapping(request);
+    pmp.renewHandler = moveTo(clock, 9001);
+    await clock.advanceMsAsync(500_000);
+    pmp.renewHandler = moveTo(clock, 8080);
+    await clock.advanceMsAsync(500_000);
+
+    expect(manager.createMemento().links).toEqual({ 'nat-pmp/192.168.1.1/TCP/9001': first.id });
+    expect(manager.getMapping(first.id)?.externalPort).toBe(8080);
+  });
+
+  it('forgets the links when the mapping is lost', async () => {
+    const { manager, pmp, clock, random } = await started();
+    random.enqueueFraction(0).enqueueFraction(0);
+    const first = await manager.addMapping(request);
+    pmp.renewHandler = moveTo(clock, 9999);
+    await clock.advanceMsAsync(500_000);
+    pmp.renewHandler = () => Promise.reject(new PortMappingError('NETWORK_TIMEOUT', 'down'));
+
+    await clock.advanceMsAsync(1_000_000);
+
+    expect(manager.getMapping(first.id)).toBeUndefined();
+    expect(manager.createMemento().links).toEqual({});
+  });
+
+  it('keeps the links in the snapshot and restores them when adopting', async () => {
+    const { manager, pmp, store, clock, random } = await started({ withStore: true });
+    random.enqueueFraction(0).enqueueFraction(0);
+    const first = await manager.addMapping(request);
+    pmp.renewHandler = moveTo(clock, 9999);
+    await clock.advanceMsAsync(500_000);
+    const saved = await store?.load();
+    if (saved === undefined) {
+      throw new Error('nothing was saved');
+    }
+    expect(saved.links).toEqual({ [first.id]: MOVED });
+    await manager.stop({ removeMappings: false });
+
+    const other = setup({ withStore: true });
+    other.pcp.probeHandler = () => Promise.resolve(false);
+    await other.manager.start();
+    const report = await other.manager.recover(saved, 'adopt');
+
+    expect(report.results[0]?.outcome).toBe('adopted');
+    expect(other.manager.getMapping(first.id)?.id).toBe(MOVED);
+    await other.manager.removeMapping(first.id);
+    expect(other.manager.getMappings()).toEqual([]);
+  });
+
+  it('repoints old links when an adopted mapping comes back on yet another port', async () => {
+    const { manager, pmp, clock } = await started();
+    const original = grant(clock, 'nat-pmp', target, request);
+    const moved = { ...original, externalPort: 9999, id: MOVED };
+    pmp.renewHandler = moveTo(clock, 7777);
+
+    await manager.recover(
+      {
+        version: 1,
+        instanceId: 'a'.repeat(32),
+        createdAtMs: 0,
+        mappings: [moved],
+        links: { [original.id]: MOVED },
+      },
+      'adopt',
+    );
+
+    const now = 'nat-pmp/192.168.1.1/TCP/7777';
+    expect(manager.getMapping(original.id)?.id).toBe(now);
+    expect(manager.getMapping(MOVED)?.id).toBe(now);
+  });
+
+  it('skips adopting a mapping that is already reachable through an old id', async () => {
+    const { manager, pmp, clock, random } = await started();
+    random.enqueueFraction(0).enqueueFraction(0);
+    const first = await manager.addMapping(request);
+    pmp.renewHandler = moveTo(clock, 9999);
+    await clock.advanceMsAsync(500_000);
+
+    const report = await manager.recover(
+      { version: 1, instanceId: 'a'.repeat(32), createdAtMs: 0, mappings: [first], links: {} },
+      'adopt',
+    );
+
+    expect(report.results[0]?.outcome).toBe('skipped');
   });
 });
