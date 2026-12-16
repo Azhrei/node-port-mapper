@@ -262,6 +262,8 @@ The owner asked for a port checking service chosen in the configuration file. Th
 
 **Why the caller only is useful here.** The service tests the address the request arrives from, so the request must leave through the gateway being tested. The checker binds the request to the target interface address (`HttpRequest.localAddress`, which the transport already supports), and the report records the address the service saw next to the external address the gateway reported. If they differ, that itself is a finding (a second NAT, or a request that left by another route).
 
+**Self-hosting (owner decision).** The public ifconfig.co is the default and is fine to depend on. Documentation will also tell technical users they can run their own `echoip` (`go install` or the Docker image, with `-p` to turn port testing on) and point the configuration `url` at it, which removes the one request a minute limit and the outside dependency. A self-hosted instance must be reachable from the internet to test anything, so it runs on a host outside the network being tested. The README section that describes reachability checks, and the commented guide that ships next to the sample configuration in `examples/`, carry this note when they are written.
+
 **Other services considered.**
 
 | Service              | Published API                                                           | Fit and problems                                                                                                                                           |
@@ -369,8 +371,11 @@ examples/                 the command line tool, created when it is built (see a
 - Reachability service: configured in the configuration file with the buffer values. CanYouSeeMe.org has no published API, so the owner asked for a replacement and `ifconfig.co` is the default.
 - File sink rotation: required, with rules by time frame, number of files, and gateway, all in the configuration file.
 
+## Resolved: dependency on ifconfig.co
+
+The owner accepts the public ifconfig.co as the default dependency, and asked that documentation also mention self-hosting `echoip` for technical users.
+
 ## Open questions
 
-- Is relying on `ifconfig.co` acceptable given that its port endpoint is documented only in the software README, not on the public page? Should the project instead recommend self-hosting `echoip` (BSD licensed, `-p` flag) for heavy use?
 - Are `maxFileBytes` (default 1 MiB) and `maxFileAgeHours` (default 24) good triggers, and are 14 days, 10 files, and 4 gateways good retention defaults?
 - Should `examples/` have its own CI job, or stay manual like the e2e suites?
