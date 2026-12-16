@@ -58,6 +58,7 @@ export type {
 export { UpnpPinholeClient } from './protocols/upnp/upnp-pinhole-client.js';
 
 export type {
+  DiagnosticReason,
   PortManagerEvent,
   PortManagerOptions,
   RecoveryOutcome,
@@ -86,3 +87,30 @@ export type { MementoStore } from './manager/memento-store.js';
 export { InMemoryMementoStore } from './manager/memento-store.js';
 export type { FileApi, JsonFileMementoStoreOptions } from './manager/json-file-memento-store.js';
 export { JsonFileMementoStore, nodeFileApi } from './manager/json-file-memento-store.js';
+
+export type { DeviceIdentity } from './diagnostics/identity.js';
+export { identityFromDescription } from './diagnostics/identity.js';
+export type {
+  DiagnosticNotes,
+  DiagnosticSink,
+  TraceEntry,
+  TraceInput,
+  TraceRecorder,
+} from './diagnostics/trace-entry.js';
+export type { BufferLimits } from './diagnostics/ring-buffer-sink.js';
+export { DEFAULT_BUFFER_LIMITS, RingBufferSink } from './diagnostics/ring-buffer-sink.js';
+export type { DiagnosticsCollectorOptions, ScopedDiagnostics } from './diagnostics/collector.js';
+export { DiagnosticsCollector } from './diagnostics/collector.js';
+export type { TracingTransportOptions } from './diagnostics/tracing-transport.js';
+export { TracingTransport } from './diagnostics/tracing-transport.js';
+export type { AddressKind, RedactionSummary } from './diagnostics/redaction.js';
+export { Redactor, classifyAddress } from './diagnostics/redaction.js';
+export type {
+  BuildReportOptions,
+  DiagnosticReport,
+  GatewayDiagnosis,
+  ProtocolOutcome,
+  ReachabilityResult,
+  RedactionMode,
+} from './diagnostics/report.js';
+export { buildReport, formatReport } from './diagnostics/report.js';

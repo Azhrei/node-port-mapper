@@ -14,6 +14,7 @@ import type {
   TransportProtocol,
 } from '../../types/mapping.js';
 import { validateMappingRequest } from '../../types/validation.js';
+import type { DiagnosticNotes } from '../../diagnostics/trace-entry.js';
 import type { CallOptions, ProtocolClient } from '../protocol-client.js';
 import {
   MAP_DATA_LENGTH,
@@ -59,6 +60,8 @@ export interface PcpClientOptions {
   readonly retry?: RetryPolicy;
   /** Schedule for `probe`. */
   readonly probeRetry?: RetryPolicy;
+  /** Where to explain why a reply was ignored. See `design/diagnostics.md`. */
+  readonly diagnostics?: DiagnosticNotes;
 }
 
 function failure(code: PortMappingErrorCode, message: string, cause?: unknown): PortMappingError {
@@ -99,8 +102,10 @@ export class PcpClient implements ProtocolClient {
   private readonly gatewayPort: number;
   private readonly retry: RetryPolicy;
   private readonly probeRetry: RetryPolicy;
+  private readonly diagnostics: DiagnosticNotes | undefined;
 
   constructor(options: PcpClientOptions) {
+    this.diagnostics = options.diagnostics;
     this.transport = options.transport;
     this.clock = options.clock;
     this.scheduler = options.scheduler;
@@ -369,23 +374,45 @@ export class PcpClient implements ProtocolClient {
         random: this.random,
         ...(signal === undefined ? {} : { signal }),
         accept: (message) => {
+          const from = `${message.address}:${String(message.port)}`;
           if (message.address !== target.gatewayAddress || message.port !== this.gatewayPort) {
+            this.diagnostics?.note('pcp', 'ignored a reply from another source', {
+              from,
+              expected: `${target.gatewayAddress}:${String(this.gatewayPort)}`,
+            });
             return undefined;
           }
           const decoded = decodeResponse(message.data);
           if (decoded === undefined) {
+            this.diagnostics?.note('pcp', 'ignored a reply that is not a valid PCP response', {
+              from,
+              bytes: message.data.length,
+            });
             return undefined;
           }
           if (decoded.kind === 'unsupportedVersion') {
             return { kind: 'unsupportedVersion' };
           }
           if (decoded.opcode !== opcode) {
+            this.diagnostics?.note('pcp', 'ignored a reply with another opcode', {
+              from,
+              got: decoded.opcode,
+              expected: opcode,
+            });
             return undefined;
           }
           if (fields === undefined) {
             return { kind: 'announce', response: decoded };
           }
-          return this.matchMap(decoded, fields);
+          const matched = this.matchMap(decoded, fields);
+          if (matched === undefined) {
+            this.diagnostics?.note(
+              'pcp',
+              'ignored a MAP reply that does not match the request (nonce, protocol, or internal port)',
+              { from },
+            );
+          }
+          return matched;
         },
       });
     } finally {

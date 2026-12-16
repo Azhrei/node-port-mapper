@@ -36,6 +36,12 @@ export interface ProtocolClient {
   removeMapping(mapping: PortMapping, options?: CallOptions): Promise<void>;
 
   /**
+   * The external (public) address the gateway reports, asked for without creating a mapping.
+   * Only protocols that can be asked implement it. Rejects when the gateway does not answer.
+   */
+  getExternalAddress?(target: GatewayTarget, options?: CallOptions): Promise<string>;
+
+  /**
    * Compares two grants of the same mapping and tells whether the gateway lost its state in
    * between. Only protocols whose replies carry an epoch implement this.
    */

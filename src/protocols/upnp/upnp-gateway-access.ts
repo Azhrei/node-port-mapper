@@ -5,6 +5,8 @@ import { udpExchange, type RetryPolicy } from '../../network/udp-exchange.js';
 import type { Scheduler } from '../../time/scheduler.js';
 import type { GatewayTarget } from '../../types/gateway.js';
 import type { PortMapping } from '../../types/mapping.js';
+import { identityFromDescription } from '../../diagnostics/identity.js';
+import type { DiagnosticNotes } from '../../diagnostics/trace-entry.js';
 import { toPcpBytes } from '../pcp/ip-address.js';
 import { selectService, type ServiceEndpoint } from './device-description.js';
 import { upnpError } from './error-codes.js';
@@ -30,6 +32,8 @@ export interface UpnpGatewayAccessOptions {
   readonly serviceTypes: readonly string[];
   /** Address family of the targets this access serves. IPv6 searches by unicast only. */
   readonly family: 4 | 6;
+  /** Where to explain refusals and report who answered. See `design/diagnostics.md`. */
+  readonly diagnostics?: DiagnosticNotes;
 }
 
 /** A SOAP fault, kept raw so the workarounds can look at the error code. */
@@ -66,6 +70,12 @@ function mayBeStale(error: unknown): boolean {
     (error instanceof HttpFailure && (error.status === 404 || error.status === 410)) ||
     (error instanceof PortMappingError && error.code === PortMappingErrorCode.NETWORK_ERROR)
   );
+}
+
+/** A header value by name, whatever its case. */
+function headerValue(headers: Readonly<Record<string, string>>, name: string): string | undefined {
+  const wanted = name.toLowerCase();
+  return Object.entries(headers).find(([key]) => key.toLowerCase() === wanted)?.[1];
 }
 
 /** Splits `fe80::1%eth0` into the address and its zone. */
@@ -149,6 +159,7 @@ export class UpnpGatewayAccess {
   private readonly httpTimeoutMs: number;
   private readonly serviceTypes: readonly string[];
   private readonly family: 4 | 6;
+  private readonly diagnostics: DiagnosticNotes | undefined;
   private readonly endpoints = new Map<string, ServiceEndpoint>();
 
   constructor(options: UpnpGatewayAccessOptions) {
@@ -159,6 +170,7 @@ export class UpnpGatewayAccess {
     this.httpTimeoutMs = options.httpTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
     this.serviceTypes = options.serviceTypes;
     this.family = options.family;
+    this.diagnostics = options.diagnostics;
     if (!Number.isInteger(this.ssdpPort) || this.ssdpPort < 1 || this.ssdpPort > 65535) {
       throw new PortMappingError(
         PortMappingErrorCode.INVALID_ARGUMENT,
@@ -225,6 +237,10 @@ export class UpnpGatewayAccess {
         throw error;
       }
       this.endpoints.delete(key);
+      this.diagnostics?.note('upnp', 'the cached control endpoint failed, searching again', {
+        gateway: key,
+        error: error instanceof Error ? error.message : String(error),
+      });
       return operation(await this.requireEndpoint(target, signal));
     }
   }
@@ -258,6 +274,10 @@ export class UpnpGatewayAccess {
       return undefined;
     }
     if (!isSafeUrl(location, target)) {
+      this.diagnostics?.note('upnp', 'refused a description URL that is not on the gateway', {
+        url: location,
+        gateway: target.gatewayAddress,
+      });
       throw failure(
         PortMappingErrorCode.INVALID_RESPONSE,
         `the gateway pointed to a description at ${location}, which is not on the gateway`,
@@ -275,12 +295,25 @@ export class UpnpGatewayAccess {
         ...(signal === undefined ? {} : { signal }),
       });
       if (response.status !== 200) {
+        this.diagnostics?.note('upnp', 'the device description did not answer 200', {
+          url: location,
+          status: response.status,
+        });
         throw failure(
           PortMappingErrorCode.INVALID_RESPONSE,
           `the device description answered with HTTP status ${String(response.status)}`,
         );
       }
+      this.diagnostics?.identity(
+        target.gatewayAddress,
+        identityFromDescription(response.body, headerValue(response.headers, 'server')),
+      );
       endpoint = selectService(response.body, location, this.serviceTypes);
+      if (endpoint === undefined) {
+        this.diagnostics?.note('upnp', 'the description has none of the wanted services', {
+          wanted: [...this.serviceTypes],
+        });
+      }
     } catch (error) {
       if (
         lenient &&
@@ -296,6 +329,10 @@ export class UpnpGatewayAccess {
       return undefined;
     }
     if (!isSafeUrl(endpoint.controlUrl, target)) {
+      this.diagnostics?.note('upnp', 'refused a control URL that is not on the gateway', {
+        url: endpoint.controlUrl,
+        gateway: target.gatewayAddress,
+      });
       throw failure(
         PortMappingErrorCode.INVALID_RESPONSE,
         `the control URL ${endpoint.controlUrl} is not on the gateway`,
@@ -402,10 +439,23 @@ export class UpnpGatewayAccess {
         retry: this.probeRetry,
         scheduler: this.scheduler,
         ...(signal === undefined ? {} : { signal }),
-        accept: (message) =>
-          normalizeHost(message.address) === wanted
-            ? parseSearchResponse(message.data)?.location
-            : undefined,
+        accept: (message) => {
+          if (normalizeHost(message.address) !== wanted) {
+            this.diagnostics?.note('upnp', 'ignored a search reply from another address', {
+              from: message.address,
+              expected: target.gatewayAddress,
+            });
+            return undefined;
+          }
+          const location = parseSearchResponse(message.data)?.location;
+          if (location === undefined) {
+            this.diagnostics?.note('upnp', 'ignored a search reply that is not a gateway answer', {
+              from: message.address,
+              bytes: message.data.length,
+            });
+          }
+          return location;
+        },
       });
     } catch (error) {
       if (

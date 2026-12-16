@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DiagnosticsCollector,
+  buildReport,
+  formatReport,
+  identityFromDescription,
+} from '../src/index.js';
+import { FakeClock } from './doubles/fake-clock.js';
+
+describe('identityFromDescription', () => {
+  it('reads the device fields and the server header', () => {
+    const xml = `<root xmlns="urn:schemas-upnp-org:device-1-0"><device>
+      <deviceType>urn:schemas-upnp-org:device:InternetGatewayDevice:1</deviceType>
+      <friendlyName>Router</friendlyName><manufacturer>Acme</manufacturer>
+      <modelName>RT-1</modelName><serialNumber>SN1</serialNumber><UDN>uuid:abc-123</UDN>
+    </device></root>`;
+    const identity = identityFromDescription(xml, 'Linux UPnP/1.1 miniupnpd/2.0');
+    expect(identity).toMatchObject({
+      natProtocol: 'upnp',
+      server: 'Linux UPnP/1.1 miniupnpd/2.0',
+      manufacturer: 'Acme',
+      modelName: 'RT-1',
+      serialNumber: 'SN1',
+      udn: 'uuid:abc-123',
+    });
+  });
+});
+
+describe('buildReport and formatReport', () => {
+  function collected() {
+    const clock = new FakeClock(5000);
+    const collector = new DiagnosticsCollector({ clock });
+    collector.setGateway('192.168.1.1');
+    collector.identity('192.168.1.1', {
+      natProtocol: 'upnp',
+      modelName: 'RT-1',
+      serialNumber: 'SN-98765',
+    });
+    collector.note('x', 'reply from 192.168.1.1 serial SN-98765');
+    return { clock, collector };
+  }
+
+  it('pseudonymizes by default and leaves the collector untouched', () => {
+    const { clock, collector } = collected();
+    const report = buildReport({
+      collector,
+      clock,
+      gateways: [
+        {
+          gatewayAddress: '192.168.1.1',
+          interfaceAddress: '192.168.1.20',
+          protocols: [{ natProtocol: 'upnp', answered: true, elapsedMs: 40 }],
+          identity: { natProtocol: 'upnp', modelName: 'RT-1', serialNumber: 'SN-98765' },
+          externalAddress: '100.64.1.2',
+          externalKind: 'cgnat',
+          hints: ['the external address 100.64.1.2 is shared'],
+        },
+      ],
+    });
+    const text = JSON.stringify({ ...report, redaction: undefined });
+    expect(text).not.toMatch(/192\.168|SN-98765|100\.64/);
+    expect(text).toContain('RT-1');
+    expect(report.redaction.mode).toBe('pseudonymize');
+    expect(JSON.stringify(collector.snapshot())).toContain('192.168.1.1');
+  });
+
+  it('keeps real values with redaction none', () => {
+    const { clock, collector } = collected();
+    const report = buildReport({ collector, clock, redaction: 'none' });
+    expect(JSON.stringify(report)).toContain('SN-98765');
+  });
+
+  it('formats a readable report', () => {
+    const { clock, collector } = collected();
+    const text = formatReport(buildReport({ collector, clock, libraryVersion: '1.2.3' }));
+    expect(text).toContain('@azhrei/node-port-mapper 1.2.3 diagnostic report');
+    expect(text).toContain('redaction: pseudonymize');
+    expect(text).toContain('trace (');
+    expect(text).not.toContain('192.168.1.1');
+  });
+});

@@ -1,3 +1,5 @@
+import type { DiagnosticsCollector } from '../diagnostics/collector.js';
+import { buildReport, type DiagnosticReport, type RedactionMode } from '../diagnostics/report.js';
 import { PortMappingError, PortMappingErrorCode } from '../errors/port-mapping-error.js';
 import type { NetworkTransport } from '../network/transport.js';
 import type { CallOptions, ProtocolClient } from '../protocols/protocol-client.js';
@@ -28,8 +30,17 @@ export interface PortManagerOptions {
   readonly protocols?: readonly NatProtocol[];
   /** Replaces the real clients, for tests. Their order is their priority. */
   readonly clients?: readonly ProtocolClient[];
+  /** How reports are redacted. Defaults to `pseudonymize`. */
+  readonly redaction?: RedactionMode;
+  /** The version of this library, shown in reports. */
+  readonly libraryVersion?: string;
   /** The smallest gap between renewal attempts of one mapping. Defaults to 4. */
   readonly minRenewGapSeconds?: number;
+  /**
+   * Collects a trace for diagnostic reports. Wrap the transport in a `TracingTransport` that
+   * records to the same collector to capture traffic. See `design/diagnostics.md`.
+   */
+  readonly diagnostics?: DiagnosticsCollector;
 }
 
 export interface StartOptions extends CallOptions {
@@ -80,7 +91,15 @@ export type PortManagerEvent =
   | { readonly type: 'mapping-removed'; readonly mapping: PortMapping }
   | { readonly type: 'mapping-lost'; readonly mapping: PortMapping }
   | { readonly type: 'gateway-reset'; readonly natProtocol: NatProtocol }
-  | { readonly type: 'error'; readonly error: Error; readonly mappingId?: string };
+  | { readonly type: 'error'; readonly error: Error; readonly mappingId?: string }
+  | {
+      readonly type: 'diagnostic-report';
+      readonly reason: DiagnosticReason;
+      readonly report: DiagnosticReport;
+    };
+
+/** What made the manager produce a report by itself. */
+export type DiagnosticReason = 'error' | 'mapping-lost' | 'gateway-reset';
 
 /** The longest delay `setTimeout` accepts. Longer waits are split. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
@@ -155,6 +174,9 @@ export class PortManager {
   private selection: Selection | undefined;
   private fallbackClients: readonly ProtocolClient[] = [];
   private lifetime = new AbortController();
+  private readonly diagnostics: DiagnosticsCollector | undefined;
+  private readonly reportOptions: { redaction?: RedactionMode; libraryVersion?: string };
+  private emittingReport = false;
 
   constructor(options: PortManagerOptions) {
     const gapSeconds = options.minRenewGapSeconds ?? DEFAULT_MIN_RENEW_GAP_SECONDS;
@@ -182,6 +204,11 @@ export class PortManager {
     this.random = options.random;
     this.locator = options.locator;
     this.store = options.store;
+    this.diagnostics = options.diagnostics;
+    this.reportOptions = {
+      ...(options.redaction === undefined ? {} : { redaction: options.redaction }),
+      ...(options.libraryVersion === undefined ? {} : { libraryVersion: options.libraryVersion }),
+    };
     this.minGapMs = gapSeconds * 1000;
   }
 
@@ -201,10 +228,15 @@ export class PortManager {
     const target = await this.locator.locate({ signal });
     this.selection?.cancel();
     this.selection = undefined;
+    this.diagnostics?.setGateway(target.gatewayAddress);
     const selection = await selectProtocol(this.clients, target, signal);
     this.target = target;
     this.selection = selection;
     this.fallbackClients = [];
+    this.diagnostics?.note(
+      'manager',
+      `selected ${selection.selected.natProtocol}, answered: ${selection.answered.join(', ')}`,
+    );
     this.emit({
       type: 'protocol-selected',
       selected: selection.selected.natProtocol,
@@ -274,6 +306,10 @@ export class PortManager {
           ) {
             break;
           }
+          this.diagnostics?.note(
+            'manager',
+            `${candidate.natProtocol} reported the protocol as unsupported, trying the next`,
+          );
           if (index === 0) {
             candidates.push(...(await this.fallbacks()));
           }
@@ -287,6 +323,18 @@ export class PortManager {
         // The caller gave up while the gateway was answering. Do not keep what they cancelled.
         await client.removeMapping(mapping).catch(() => undefined);
         throw aborted();
+      }
+      if (mapping.lifetimeSeconds < request.lifetimeSeconds) {
+        this.diagnostics?.note(
+          'manager',
+          `${mapping.natProtocol} granted ${String(mapping.lifetimeSeconds)} seconds, ${String(request.lifetimeSeconds)} requested`,
+        );
+      }
+      if (request.externalPort !== undefined && mapping.externalPort !== request.externalPort) {
+        this.diagnostics?.note(
+          'manager',
+          `${mapping.natProtocol} granted external port ${String(mapping.externalPort)}, ${String(request.externalPort)} suggested`,
+        );
       }
       this.track(mapping, client);
       this.emit({ type: 'mapping-added', mapping });
@@ -507,6 +555,10 @@ export class PortManager {
 
   private recordHoldDown(key: string, failure: unknown): void {
     if (failure instanceof PortMappingError && failure.retryAfterSeconds !== undefined) {
+      this.diagnostics?.note(
+        'manager',
+        `holding down ${key} for ${String(failure.retryAfterSeconds)} seconds after ${failure.code}`,
+      );
       this.holdDowns.set(key, {
         untilMs: this.clock.nowMs() + failure.retryAfterSeconds * 1000,
         error: failure,
@@ -524,7 +576,48 @@ export class PortManager {
     });
   }
 
+  /**
+   * The report for what has happened so far, or `undefined` when no collector was given. Real
+   * addresses are replaced unless `redaction` is `none`.
+   */
+  getDiagnostics(options: { redaction?: RedactionMode } = {}): DiagnosticReport | undefined {
+    if (this.diagnostics === undefined) {
+      return undefined;
+    }
+    const redaction = options.redaction ?? this.reportOptions.redaction;
+    return buildReport({
+      collector: this.diagnostics,
+      clock: this.clock,
+      ...(redaction === undefined ? {} : { redaction }),
+      ...(this.reportOptions.libraryVersion === undefined
+        ? {}
+        : { libraryVersion: this.reportOptions.libraryVersion }),
+    });
+  }
+
   private emit(event: PortManagerEvent): void {
+    this.dispatch(event);
+    const reason =
+      event.type === 'error' || event.type === 'mapping-lost' || event.type === 'gateway-reset'
+        ? event.type
+        : undefined;
+    if (reason === undefined || this.diagnostics === undefined || this.emittingReport) {
+      return;
+    }
+    this.emittingReport = true;
+    try {
+      const report = this.getDiagnostics();
+      if (report !== undefined) {
+        this.dispatch({ type: 'diagnostic-report', reason, report });
+      }
+    } catch {
+      // A report that cannot be built must not stop renewals.
+    } finally {
+      this.emittingReport = false;
+    }
+  }
+
+  private dispatch(event: PortManagerEvent): void {
     for (const listener of [...this.listeners]) {
       try {
         listener(event);
@@ -654,6 +747,10 @@ export class PortManager {
       entry.attempt += 1;
       if (error instanceof PortMappingError && error.retryAfterSeconds !== undefined) {
         entry.notBeforeMs = this.clock.nowMs() + error.retryAfterSeconds * 1000;
+        this.diagnostics?.note(
+          'manager',
+          `renewal told to wait ${String(error.retryAfterSeconds)} seconds`,
+        );
       }
       this.emit({ type: 'error', error: toError(error), mappingId: previous.id });
       this.schedule(entry);
@@ -677,11 +774,16 @@ export class PortManager {
       renewed.externalPort !== previous.externalPort ||
       renewed.externalAddress !== previous.externalAddress
     ) {
+      this.diagnostics?.note(
+        'manager',
+        `renewal changed the external port ${String(previous.externalPort)} to ${String(renewed.externalPort)}`,
+      );
       this.emit({ type: 'mapping-changed', previous, mapping: renewed });
     }
 
     const reset = !afterReset && entry.client.hasGatewayReset?.(previous, renewed) === true;
     if (reset) {
+      this.diagnostics?.note('manager', `${renewed.natProtocol} gateway reset detected`);
       this.emit({ type: 'gateway-reset', natProtocol: renewed.natProtocol });
       // The other mappings are probably gone too. Renewing a forgotten mapping recreates it.
       for (const other of [...this.entries.values()]) {

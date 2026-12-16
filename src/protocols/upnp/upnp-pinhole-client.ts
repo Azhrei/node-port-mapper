@@ -1,4 +1,5 @@
 import { PortMappingError, PortMappingErrorCode } from '../../errors/port-mapping-error.js';
+import type { DiagnosticNotes } from '../../diagnostics/trace-entry.js';
 import type { NetworkTransport } from '../../network/transport.js';
 import type { RetryPolicy } from '../../network/udp-exchange.js';
 import type { Clock } from '../../time/clock.js';
@@ -32,6 +33,8 @@ export interface UpnpPinholeClientOptions {
   readonly probeRetry?: RetryPolicy;
   /** Limit for each HTTP request, in milliseconds. Defaults to 5000. */
   readonly httpTimeoutMs?: number;
+  /** Where to explain refusals and report who answered. See `design/diagnostics.md`. */
+  readonly diagnostics?: DiagnosticNotes;
 }
 
 /** What `GetFirewallStatus` reports. */
@@ -75,6 +78,7 @@ export class UpnpPinholeClient implements ProtocolClient {
       scheduler: options.scheduler,
       serviceTypes: FIREWALL_SERVICE_TYPES,
       family: 6,
+      ...(options.diagnostics === undefined ? {} : { diagnostics: options.diagnostics }),
       ...(options.ssdpPort === undefined ? {} : { ssdpPort: options.ssdpPort }),
       ...(options.probeRetry === undefined ? {} : { probeRetry: options.probeRetry }),
       ...(options.httpTimeoutMs === undefined ? {} : { httpTimeoutMs: options.httpTimeoutMs }),

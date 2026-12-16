@@ -53,6 +53,13 @@ export class UpnpFamilyClient implements ProtocolClient {
     return this.ipv4.listMappings(target, options);
   }
 
+  /** The external address of an IPv4 gateway. An IPv6 host has no translated address. */
+  getExternalAddress(target: GatewayTarget, options?: CallOptions): Promise<string> {
+    return this.isIPv6Target(target)
+      ? Promise.resolve(splitZone(target.interfaceAddress).host)
+      : this.ipv4.getExternalAddress(target, options);
+  }
+
   private isIPv6Target(target: GatewayTarget): boolean {
     return isIPv6(splitZone(target.gatewayAddress).host);
   }

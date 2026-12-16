@@ -1,5 +1,6 @@
 import { isIPv4 } from 'node:net';
 import { PortMappingError, PortMappingErrorCode } from '../../errors/port-mapping-error.js';
+import type { DiagnosticNotes } from '../../diagnostics/trace-entry.js';
 import type { NetworkTransport } from '../../network/transport.js';
 import type { RetryPolicy } from '../../network/udp-exchange.js';
 import { randomFraction, type RandomSource } from '../../random/random-source.js';
@@ -41,6 +42,8 @@ export interface UpnpClientOptions {
   readonly probeRetry?: RetryPolicy;
   /** Limit for each HTTP request, in milliseconds. Defaults to 5000. */
   readonly httpTimeoutMs?: number;
+  /** Where to explain refusals and report who answered. See `design/diagnostics.md`. */
+  readonly diagnostics?: DiagnosticNotes;
 }
 
 function serviceVersion(serviceType: string): number {
@@ -78,6 +81,7 @@ export class UpnpClient implements ProtocolClient {
       scheduler: options.scheduler,
       serviceTypes: WAN_SERVICE_TYPES,
       family: 4,
+      ...(options.diagnostics === undefined ? {} : { diagnostics: options.diagnostics }),
       ...(options.ssdpPort === undefined ? {} : { ssdpPort: options.ssdpPort }),
       ...(options.probeRetry === undefined ? {} : { probeRetry: options.probeRetry }),
       ...(options.httpTimeoutMs === undefined ? {} : { httpTimeoutMs: options.httpTimeoutMs }),
@@ -371,6 +375,35 @@ export class UpnpClient implements ProtocolClient {
           throw error;
         }
       }
+    }
+  }
+
+  /**
+   * Asks the gateway for its external address (`GetExternalIPAddress`) without creating
+   * anything. Rejects when the gateway does not answer or reports no usable address.
+   */
+  async getExternalAddress(target: GatewayTarget, options: CallOptions = {}): Promise<string> {
+    this.requireIPv4(target);
+    try {
+      return await this.access.withEndpoint(target, undefined, options.signal, async (endpoint) => {
+        const values = await this.access.callAction(
+          target,
+          endpoint,
+          'GetExternalIPAddress',
+          [],
+          options.signal,
+        );
+        const address = values['NewExternalIPAddress'];
+        if (address === undefined || !isIPv4(address) || address === '0.0.0.0') {
+          throw failure(
+            PortMappingErrorCode.INVALID_RESPONSE,
+            'the gateway did not report a usable external address',
+          );
+        }
+        return address;
+      });
+    } catch (error) {
+      throw this.access.toPortMappingError(error);
     }
   }
 

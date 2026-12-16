@@ -13,6 +13,7 @@ import type {
   TransportProtocol,
 } from '../../types/mapping.js';
 import { validateMappingRequest } from '../../types/validation.js';
+import type { DiagnosticNotes } from '../../diagnostics/trace-entry.js';
 import type { CallOptions, ProtocolClient } from '../protocol-client.js';
 import { detectGatewayReset, epochObservationOf } from './gateway-reset.js';
 import {
@@ -43,6 +44,8 @@ export interface NatPmpClientOptions {
   readonly retry?: RetryPolicy;
   /** Schedule for `probe` and for the address lookup inside `addMapping`. */
   readonly probeRetry?: RetryPolicy;
+  /** Where to explain why a reply was ignored. See `design/diagnostics.md`. */
+  readonly diagnostics?: DiagnosticNotes;
 }
 
 function failure(code: PortMappingErrorCode, message: string, cause?: unknown): PortMappingError {
@@ -97,8 +100,10 @@ export class NatPmpClient implements ProtocolClient {
   private readonly gatewayPort: number;
   private readonly retry: RetryPolicy;
   private readonly probeRetry: RetryPolicy;
+  private readonly diagnostics: DiagnosticNotes | undefined;
 
   constructor(options: NatPmpClientOptions) {
+    this.diagnostics = options.diagnostics;
     this.transport = options.transport;
     this.clock = options.clock;
     this.scheduler = options.scheduler;
@@ -352,11 +357,33 @@ export class NatPmpClient implements ProtocolClient {
         scheduler: this.scheduler,
         ...(signal === undefined ? {} : { signal }),
         accept: (message) => {
+          const from = `${message.address}:${String(message.port)}`;
           if (message.address !== target.gatewayAddress || message.port !== this.gatewayPort) {
+            this.diagnostics?.note('nat-pmp', 'ignored a reply from another source', {
+              from,
+              expected: `${target.gatewayAddress}:${String(this.gatewayPort)}`,
+            });
             return undefined;
           }
           const response = decodeResponse(message.data);
-          return response === undefined ? undefined : accept(response);
+          if (response === undefined) {
+            this.diagnostics?.note(
+              'nat-pmp',
+              'ignored a reply that is not a valid NAT-PMP response',
+              {
+                from,
+                bytes: message.data.length,
+              },
+            );
+            return undefined;
+          }
+          const accepted = accept(response);
+          if (accepted === undefined) {
+            this.diagnostics?.note('nat-pmp', 'ignored a reply that does not answer this request', {
+              from,
+            });
+          }
+          return accepted;
         },
       });
     } finally {
