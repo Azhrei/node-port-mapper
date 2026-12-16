@@ -8,6 +8,13 @@ import type { GatewayTarget } from '../types/gateway.js';
  */
 export interface GatewayLocator {
   locate(options?: { readonly signal?: AbortSignal }): Promise<GatewayTarget>;
+
+  /**
+   * Every gateway the machine could use, best first, for tools that diagnose a host with more
+   * than one. Optional: a locator that cannot list them is treated as having just the one
+   * `locate` returns.
+   */
+  locateAll?(options?: { readonly signal?: AbortSignal }): Promise<readonly GatewayTarget[]>;
 }
 
 /** A locator that always returns the target it was given. */
@@ -31,5 +38,9 @@ export class StaticGatewayLocator implements GatewayLocator {
 
   locate(): Promise<GatewayTarget> {
     return Promise.resolve({ ...this.target });
+  }
+
+  locateAll(): Promise<readonly GatewayTarget[]> {
+    return Promise.resolve([{ ...this.target }]);
   }
 }

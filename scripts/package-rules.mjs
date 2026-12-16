@@ -18,6 +18,7 @@ export const REQUIRED_EXPORTS = [
   'NodeNetworkTransport',
   'OsGatewayLocator',
   'DiagnosticsCollector',
+  'diagnose',
   'FileSink',
   'loadDiagnosticsConfig',
   'parseDiagnosticsConfig',

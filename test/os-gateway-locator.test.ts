@@ -246,3 +246,24 @@ describe('OsGatewayLocator in general', () => {
     }
   });
 });
+
+describe('OsGatewayLocator.locateAll', () => {
+  it('lists every usable default route, lowest metric first', async () => {
+    const all = await linux(ROUTE_V4).locateAll();
+    expect(all).toEqual([
+      { interfaceAddress: '192.168.0.50', gatewayAddress: '192.168.0.1' },
+      { interfaceAddress: '192.168.1.60', gatewayAddress: '192.168.1.1' },
+    ]);
+  });
+
+  it('lists a route once and rejects when there is none', async () => {
+    const twice = `${ROUTE_V4}\n${ROUTE_V4.split('\n')[2] ?? ''}`;
+    expect(await linux(twice).locateAll()).toHaveLength(2);
+    const error = await rejection(linux('Iface\tDestination\n').locateAll());
+    expect(error.code).toBe(PortMappingErrorCode.GATEWAY_NOT_FOUND);
+  });
+
+  it('locate still returns the best one', async () => {
+    expect((await linux(ROUTE_V4).locate()).gatewayAddress).toBe('192.168.0.1');
+  });
+});

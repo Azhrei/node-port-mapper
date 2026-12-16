@@ -74,6 +74,19 @@ export class OsGatewayLocator implements GatewayLocator {
   }
 
   async locate(options: { readonly signal?: AbortSignal } = {}): Promise<GatewayTarget> {
+    const [first] = await this.locateAll(options);
+    if (first === undefined) {
+      throw notFound('no default route was found');
+    }
+    return first;
+  }
+
+  /**
+   * Every default route that has an address on its interface, lowest metric first. Routes
+   * that lead to the same gateway through the same interface address are listed once.
+   * Rejects with `GATEWAY_NOT_FOUND` when there is none.
+   */
+  async locateAll(options: { readonly signal?: AbortSignal } = {}): Promise<GatewayTarget[]> {
     if (options.signal?.aborted === true) {
       throw new PortMappingError(PortMappingErrorCode.ABORTED, 'locate was aborted', {
         cause: options.signal.reason,
@@ -81,11 +94,22 @@ export class OsGatewayLocator implements GatewayLocator {
     }
     const candidates = await this.readCandidates(options.signal);
     const interfaces = this.interfaces();
+    const found: GatewayTarget[] = [];
     for (const candidate of candidates) {
       const target = this.resolve(candidate, interfaces);
-      if (target !== undefined) {
-        return target;
+      if (
+        target !== undefined &&
+        !found.some(
+          (other) =>
+            other.gatewayAddress === target.gatewayAddress &&
+            other.interfaceAddress === target.interfaceAddress,
+        )
+      ) {
+        found.push(target);
       }
+    }
+    if (found.length > 0) {
+      return found;
     }
     const scope = this.interfaceName === undefined ? '' : ` on ${this.interfaceName}`;
     throw notFound(

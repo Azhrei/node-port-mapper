@@ -122,3 +122,11 @@ export {
   loadDiagnosticsConfig,
   parseDiagnosticsConfig,
 } from './diagnostics/config.js';
+export type {
+  ClientDependencies,
+  DiagnoseOptions,
+  DiagnoseResult,
+} from './diagnostics/diagnose.js';
+export { diagnose, hintsFor } from './diagnostics/diagnose.js';
+export type { DiscoveredDevice, ScanOptions } from './diagnostics/scan.js';
+export { searchUpnpDevices } from './diagnostics/scan.js';
