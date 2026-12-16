@@ -130,3 +130,13 @@ export type {
 export { diagnose, hintsFor } from './diagnostics/diagnose.js';
 export type { DiscoveredDevice, ScanOptions } from './diagnostics/scan.js';
 export { searchUpnpDevices } from './diagnostics/scan.js';
+export type {
+  EchoIpReachabilityOptions,
+  ReachabilityChecker,
+  ReachabilityRequest,
+  TcpListener,
+  TcpListenerFactory,
+} from './diagnostics/reachability.js';
+export { EchoIpReachabilityChecker, nodeTcpListenerFactory } from './diagnostics/reachability.js';
+export type { CreateDiagnosticsOptions } from './diagnostics/create-diagnostics.js';
+export { createDiagnostics } from './diagnostics/create-diagnostics.js';

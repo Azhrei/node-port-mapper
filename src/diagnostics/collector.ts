@@ -1,5 +1,6 @@
 import type { Clock } from '../time/clock.js';
 import type { DeviceIdentity } from './identity.js';
+import type { ReachabilityResult } from './report.js';
 import { DEFAULT_BUFFER_LIMITS, RingBufferSink, type BufferLimits } from './ring-buffer-sink.js';
 import type {
   DiagnosticNotes,
@@ -33,6 +34,7 @@ export class DiagnosticsCollector implements TraceRecorder, DiagnosticNotes {
   private readonly ring: RingBufferSink;
   private readonly sinks: readonly DiagnosticSink[];
   private readonly identities = new Map<string, DeviceIdentity>();
+  private readonly reachabilities = new Map<string, ReachabilityResult>();
   private readonly pinnedCount = new Map<string, number>();
   private seq = 0;
   private currentGateway: string | undefined;
@@ -93,6 +95,25 @@ export class DiagnosticsCollector implements TraceRecorder, DiagnosticNotes {
         this.identity(address, identity);
       },
     };
+  }
+
+  /** Keeps the result of a reachability check, and records it in the trace. */
+  setReachability(gatewayAddress: string, result: ReachabilityResult): void {
+    this.reachabilities.set(gatewayAddress, result);
+    this.add(
+      {
+        kind: 'note',
+        source: 'reachability',
+        message: `${result.service} says ${result.protocol} port ${String(result.externalPort)} is ${result.outcome}`,
+        gateway: gatewayAddress,
+        data: { ...result },
+      },
+      false,
+    );
+  }
+
+  reachabilityOf(gatewayAddress: string): ReachabilityResult | undefined {
+    return this.reachabilities.get(gatewayAddress);
   }
 
   /** What each gateway said it is. */

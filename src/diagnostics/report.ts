@@ -25,6 +25,8 @@ export interface ReachabilityResult {
   readonly externalPort: number;
   /** `not-checked` is used for UDP, which the services cannot test. */
   readonly outcome: 'reachable' | 'unreachable' | 'not-checked' | 'error';
+  /** The address the service saw the request come from. A difference from the external address of the gateway is a finding. */
+  readonly seenAddress?: string;
   readonly detail?: string;
 }
 
@@ -90,12 +92,17 @@ function redactDiagnosis(redactor: Redactor, diagnosis: GatewayDiagnosis): Gatew
             error: { ...outcome.error, message: redactor.text(outcome.error.message) },
           },
     ),
-    ...(diagnosis.reachability?.detail === undefined
+    ...(diagnosis.reachability === undefined
       ? {}
       : {
           reachability: {
             ...diagnosis.reachability,
-            detail: redactor.text(diagnosis.reachability.detail),
+            ...(diagnosis.reachability.detail === undefined
+              ? {}
+              : { detail: redactor.text(diagnosis.reachability.detail) }),
+            ...(diagnosis.reachability.seenAddress === undefined
+              ? {}
+              : { seenAddress: redactor.address(diagnosis.reachability.seenAddress) }),
           },
         }),
   };
@@ -106,7 +113,10 @@ export function buildReport(options: BuildReportOptions): DiagnosticReport {
   const mode = options.redaction ?? 'pseudonymize';
   const { entries, dropped } = options.collector.snapshot();
   const limits = options.collector.limits;
-  const gateways = options.gateways ?? [];
+  const gateways = (options.gateways ?? []).map((gateway) => {
+    const found = gateway.reachability ?? options.collector.reachabilityOf(gateway.gatewayAddress);
+    return found === undefined ? gateway : { ...gateway, reachability: found };
+  });
   const common = {
     version: 1 as const,
     createdAtMs: options.clock.nowMs(),
