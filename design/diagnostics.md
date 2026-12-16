@@ -1,6 +1,6 @@
 # Diagnostics for broken gateways
 
-Status: **Design for review. Nothing is built.**
+Status: **Design, owner decisions recorded. Nothing is built.** The owner answered every decision and open question in the first review. Those answers are folded in below, and three things were added because of them: a configuration file, rotating file output, and an optional reachability check. The additions are marked for review.
 
 Some routers implement PCP, NAT-PMP, or UPnP badly. Today a failure reaches the application as a `PortMappingError` with a code and a message, and the evidence needed to understand it (the bytes on the wire, the device that answered, what happened earlier in the session) is gone. This feature adds a way to capture that evidence cheaply, turn it into a report a user can share, and scan the gateways of a multihomed host. A command line tool built on the library is described at the end, but it is **not part of the published package**.
 
@@ -18,8 +18,8 @@ Some routers implement PCP, NAT-PMP, or UPnP badly. Today a failure reaches the 
 - Packet capture. The library sees only what its own sockets send and receive. Packets dropped by the host firewall or by Wi-Fi multicast filtering are invisible, and the report says so.
 - Proving that a mapping forwards traffic. That needs a host outside the network (see "What a report cannot show").
 - Automatic fixes or per-router workarounds. Diagnostics tell us what to fix, a later feature fixes it.
-- Sending reports anywhere. The library never uploads anything.
-- A command line tool inside `@azhrei/node-port-mapper`. Decided by the owner, see the last section.
+- Sending reports anywhere. The library never uploads a report. The optional reachability check (below) contacts an outside service only when the configuration enables it, and sends no report data.
+- A command line tool inside `@azhrei/node-port-mapper`. Decided by the owner: it lives in `examples/`, see the last section.
 
 ## Concepts
 
@@ -115,7 +115,28 @@ This is the only change inside existing classes. It is a handful of one line cal
 
 Pinned entries are kept outside the limit: the first exchange with each gateway, its device description, and the identity record. They happen once at the start of a session and are exactly what would otherwise be evicted by a long run of renewals. The pinned set is capped at 64 entries.
 
-The buffer is the default because it is cheap: a few hundred small datagrams and a couple of XML documents. Nothing is written to disk unless the application adds a `FileSink`. `FileSink` takes the injected `FileApi`, appends JSON lines, and exists for the case where a user is asked to "run it again with verbose logging on" because the buffer is not enough.
+The buffer is the default because it is cheap: a few hundred small datagrams and a couple of XML documents. Nothing is written to disk unless the application adds a `FileSink`, which is also what a user is asked to switch on when the buffer is not enough ("run it again with logging on"). The file sink rotates, see the next section.
+
+### Rotating file output
+
+Owner decision: rotation is required, and its rules live in the configuration file. `FileSink` takes the injected `FileApi` and writes JSON lines, **one set of files per gateway**, so a noisy gateway cannot push out the evidence about another.
+
+Naming follows the rule the memento store already uses, which avoids renames and the Windows trouble with replacing files: `<baseName>.<gatewayKey>.<15-digit ms>.jsonl`. A file is never replaced and never renamed. `gatewayKey` is a short stable hash of the gateway address, so file names do not reveal the address. Entries recorded before any gateway is known go to a bucket named `unassigned`, which is not counted as a gateway.
+
+When a **new file starts** (the trigger):
+
+- the current file reaches `maxFileBytes`, or
+- the current file is older than `maxFileAgeHours`.
+
+When old files are **removed** (the retention rules the owner asked for: B files over A days, kept for C gateways):
+
+| Rule                   | Setting              | Meaning                                                                                                                                 |
+| ---------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| by time frame (A)      | `maxAgeDays`         | Files whose newest entry is older than this are deleted.                                                                                |
+| by number of files (B) | `maxFilesPerGateway` | Each gateway keeps at most this many files, newest first. The one being written counts.                                                 |
+| by gateway (C)         | `maxGateways`        | Only this many gateways keep files. When a new gateway appears beyond the limit, the one written to least recently loses all its files. |
+
+Pruning runs after a new file has been created, never before, and a delete that fails is retried at the next pruning, as in the memento store. The three rules apply together: a file goes if it breaks any of them. `maxFileBytes` and `maxFileAgeHours` are not in the owner's list. They are added because rotation needs a trigger, and are marked for review.
 
 ### Why always on
 
@@ -181,6 +202,35 @@ export interface GatewayDiagnosis {
 
 A text form, `formatReport(report)`, gives the same information for people. It is a pure function. JSON is what a maintainer works from.
 
+## Configuration file
+
+Owner decision: buffer tuning, rotation rules, and the reachability service live in one configuration file. It is JSON, because Node reads it with no dependency. JSON has no comments, so the example tool ships a commented guide next to a sample file.
+
+```json
+{
+  "version": 1,
+  "buffer": { "maxEntries": 512, "maxBytes": 1048576, "maxBodyBytes": 16384, "maxPinned": 64 },
+  "redaction": "pseudonymize",
+  "fileSink": {
+    "enabled": false,
+    "directory": "diagnostics",
+    "baseName": "node-port-mapper",
+    "maxFileBytes": 1048576,
+    "maxFileAgeHours": 24,
+    "retention": { "maxAgeDays": 14, "maxFilesPerGateway": 10, "maxGateways": 4 }
+  },
+  "reachability": {
+    "enabled": false,
+    "service": "canyouseeme",
+    "services": {
+      "canyouseeme": { "kind": "http-form", "url": "https://canyouseeme.org/" }
+    }
+  }
+}
+```
+
+The library does not look for the file. It offers `parseDiagnosticsConfig(value)`, which validates, fills defaults, and rejects unknown keys and out of range numbers with an error that names the key, and `loadDiagnosticsConfig(files, path)`, which reads the file through the injected `FileApi`. The application or tool decides where the file is. A missing file is the defaults. A bad file is an error, never silently ignored.
+
 ## Delivery
 
 - `PortManager.getDiagnostics(options?)` returns the report.
@@ -196,9 +246,20 @@ Today `GatewayLocator.locate()` returns the best default route by metric. That s
 - Interfaces **without** a default route are not scanned by default. An isolated second LAN can host a UPnP gateway found by multicast search, but sending discovery packets to every interface (VPNs, virtual machine bridges) is surprising behaviour. `diagnose` accepts `interfaces: 'default-routes' | 'all'` and the tool exposes it as an explicit option. With `all` the scan sends the multicast search from each interface that has an address and reports any UPnP device that answers.
 - A gateway that answers a protocol is not proof of external routing. In a double NAT the inner router answers and the outer one does not. The classification of the external address (private or CGNAT means a second NAT) produces the hint. Whether the outside world can connect needs the reachability test below.
 
-### What a report cannot show
+### What a report cannot show without a reachability check
 
-A mapping the router accepted but does not forward is the most common complaint, and a log cannot show it. Only a connection attempt from outside can. The library will not run an outside service. The report's `limits` says "forwarding was not verified", and a later feature (or the tool) may accept the address of a connect-back service the user trusts. This is listed under open questions.
+A mapping the router accepted but does not forward is the most common complaint, and a log cannot show it. Only a connection from outside can. Without a check the report's `limits` says "forwarding was not verified".
+
+### Optional reachability check (added after review)
+
+Owner preference: use **CanYouSeeMe.org**, with others possible, chosen in the configuration file. The design:
+
+- `ReachabilityChecker` is a seam: `check({ externalAddress, port, protocol, signal }) -> { reachable, detail }`. Nothing in the library calls it unless a checker is injected **and** the configuration enables it. The default is off, so the earlier decision stands that the library sends nothing to an outside host unprompted.
+- A checker implementation, `HttpFormReachabilityChecker`, is described by an entry in the configuration (`kind`, `url`, and the request and response rules that kind needs), so a different service is a configuration change.
+- The check needs something to answer the connection. For TCP a temporary listener must accept on the internal port while the check runs, so a second seam, `TcpListenerFactory`, is injected separately from `NetworkTransport`. That keeps every existing transport and fake unchanged. UDP cannot be checked this way by a web form and is reported as `not checked`.
+- The result goes into the `GatewayDiagnosis` as `reachability`, and the report records which service was contacted and when, because a third party saw the user's public address and a port. The report never includes anything about its own contents in that request.
+
+**What I could not verify.** The public page of CanYouSeeMe.org shows a form with the visitor address and a port, and nothing else: no documented API, no automation or rate limit policy, no terms beyond a privacy link and a disclaimer, and no mention of IPv6. The request format and how the result is shown in the answer are not documented, so an implementation would have to read an HTML page, which can change without notice, and automating it may be against the service's wishes. **Before this part is built the owner should check the service's terms, or ask its operator, or pick a service that documents an API.** The design keeps the service in configuration for exactly that reason, and the rest of diagnostics does not depend on it. It is built last.
 
 ## The command line tool (outside the package)
 
@@ -221,7 +282,12 @@ Options common to all: `--json`, `--redact none|pseudonymize`, `--out <file>`, `
 
 A `map --hold` mode (a foreground process that keeps mappings renewed, prints events as JSON lines, and removes everything when stdin closes) was discussed and is **deferred**. It would solve the "parent died" problem without a daemon, but it is a product decision, not a diagnostics one, and should wait until someone needs it.
 
-**Where the tool lives is open** (decision 7): a separate repository, or an `examples/` directory in this repository. The second needs the directory structure rules in `CLAUDE.md` updated, so nothing is created until the owner decides.
+**Where the tool lives (owner decision): the `examples/` directory of this repository.** That adds a top level directory, so the `CLAUDE.md` directory structure rules were updated in the same round as this design. The directory is created when the tool is built. What it needs, so the package stays clean:
+
+- It is a separate project with its own `package.json` and `tsconfig.json`, importing the library only through its public entry point, so it exercises the same exports an outside user gets.
+- It is not in the published package: the `files` whitelist does not name it, and `scripts/verify-package.mjs` is extended to fail if anything under `examples/` appears in the tarball.
+- `npm test` stays the library unit tests. The tool has its own small tests, run by the owner or on request, so the standing rule about running only `npm test` does not change.
+- ESLint and Prettier cover it, with the example tsconfig. A new rule in `CLAUDE.md` says examples never import from `src/` directly.
 
 ## Files
 
@@ -236,11 +302,15 @@ src/diagnostics/
   redaction.ts            Redactor, classifyAddress
   report.ts               DiagnosticReport, buildReport, formatReport
   diagnose.ts             diagnose (multi gateway scan)
+  config.ts               DiagnosticsConfig, parseDiagnosticsConfig, loadDiagnosticsConfig
+  reachability.ts         ReachabilityChecker, TcpListenerFactory, HttpFormReachabilityChecker
 src/manager/gateway-locator.ts   optional locateAll
 src/gateway/os-gateway-locator.ts  locateAll
 test/
   ring-buffer-sink.test.ts, tracing-transport.test.ts, redaction.test.ts,
-  identity.test.ts, report.test.ts, diagnose.test.ts, file-sink.test.ts
+  identity.test.ts, report.test.ts, diagnose.test.ts, file-sink.test.ts,
+  config.test.ts, reachability.test.ts
+examples/                 the command line tool, created when it is built (see above)
 ```
 
 ## Testing
@@ -250,6 +320,9 @@ test/
 - **Notes:** each rejection path in the clients writes a note, and no note is written when no collector is given.
 - **Identity:** description XML with and without each field, malformed XML, `SERVER` header forms.
 - **Redaction:** the strongest tests. Plant IPv4, IPv6, link local with zone, MAC, UDN, and serial values in headers, XML bodies, URLs, notes, and the hex of PCP and NAT-PMP datagrams, and assert none survives at `pseudonymize`, that equal inputs give equal placeholders, that kinds are kept, and that an unparseable datagram loses its hex.
+- **File sink and rotation:** a new file starts at the size limit and at the age limit, names are unique and never reused (including when the clock does not advance), entries go to the right gateway's files, `unassigned` is not counted as a gateway, each of the three retention rules deletes exactly what it should and in combination, the newest file always survives, a failed delete is retried at the next pruning, and file names never contain the gateway address.
+- **Configuration:** defaults for an empty object, every key's range, unknown keys, wrong types, wrong version, a missing file (defaults) and an unreadable one (error naming the file).
+- **Reachability:** with a scripted HTTP service, reachable, unreachable, unparseable answer, timeout, abort, UDP reported as `not checked`, the listener always closed, nothing sent when disabled or when no checker is injected.
 - **Report and diagnose:** a scripted multi gateway fake (one that answers PCP, one UPnP only, one silent, one with a private external address) gives the expected diagnoses, hints, and no mappings created. `formatReport` is checked against a fixed expected text.
 
 ## Decisions for review
@@ -259,14 +332,23 @@ test/
 3. **Reports are delivered by `getDiagnostics()` and a `diagnostic-report` event,** not attached to errors. Recommended.
 4. **`pseudonymize` is the default redaction,** and unparseable datagrams lose their hex. Recommended.
 5. **`locateAll()` is optional on the locator, and `diagnose` scans default routes by default.** Scanning all interfaces is explicit. Recommended.
-6. **Device identity is included by default (owner decision).** Model, manufacturer, and descriptive fields are kept as given. **Serial number, UDN, and MAC addresses are pseudonymized** unless the user asks otherwise. Recommended, but this refines the owner's "yes" and needs confirmation.
-7. **The CLI is outside the published package (owner decision).** Its location, a separate repository or `examples/`, is open.
-8. **The library does not run a reachability test.** The report states that forwarding was not verified. Recommended.
-9. **Buffer defaults:** 512 entries, 1 MiB, 16 KiB per body, 64 pinned. Recommended, easy to tune.
+6. **Device identity is included by default. Serial number, UDN, and MAC addresses are pseudonymized** unless the user asks otherwise. Approved by the owner: identity itself need not be kept in the clear.
+7. **The CLI is outside the published package and lives in `examples/`.** Approved by the owner.
+8. **The library sends nothing to an outside host by default.** The reachability check (decision 10) exists only when enabled in the configuration and injected. Approved by the owner as recommended.
+9. **Buffer defaults:** 512 entries, 1 MiB, 16 KiB per body, 64 pinned, all in the configuration file. Approved by the owner as recommended.
+10. **Reachability check through a configured service, CanYouSeeMe.org preferred,** with a listener seam and a default of off. Added for the owner's preference. The service has no documented API or automation policy, so the owner should confirm it is acceptable before this part is built. Built last.
+11. **One configuration file in JSON** for buffer, redaction, file sink, and reachability, loaded through `FileApi`. Added for the owner's request.
+12. **Rotation per gateway with three retention rules** (`maxAgeDays`, `maxFilesPerGateway`, `maxGateways`) plus `maxFileBytes` and `maxFileAgeHours` as triggers. The triggers are my addition and need review.
+
+## Resolved questions
+
+- Pseudonymize serial numbers, UDNs, and MACs by default: yes, identity need not be kept in the clear.
+- Where the tool lives: `examples/`.
+- Reachability service: CanYouSeeMe.org preferred, others possible, configured in the configuration file with the buffer values.
+- File sink rotation: required, with rules by time frame, number of files, and gateway, all in the configuration file.
 
 ## Open questions
 
-- Is pseudonymizing serial numbers, UDNs, and MACs by default acceptable, or should identity be fully clear by default (decision 6)?
-- Where should the tool live (decision 7)?
-- Is a connect-back reachability check worth designing later, and if so is there a service the project would trust?
-- Should `FileSink` rotate files, or is a single file the user deletes enough?
+- Is CanYouSeeMe.org acceptable for automated checks? Its terms and any API need confirming, see the reachability section.
+- Are `maxFileBytes` (default 1 MiB) and `maxFileAgeHours` (default 24) good triggers, and are 14 days, 10 files, and 4 gateways good retention defaults?
+- Should `examples/` have its own CI job, or stay manual like the e2e suites?

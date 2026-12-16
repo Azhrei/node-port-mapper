@@ -9,6 +9,7 @@ A modular TypeScript library for managing NAT port mappings across PCP, NAT-PMP,
 - `src/` library source. Public entry point is `src/index.ts`. Build output goes to `dist/` (gitignored)
 - `test/` Vitest unit tests (`*.test.ts`) and shared test doubles
 - `design/` all design documents. One document per feature, including its UML diagrams
+- `examples/` example programs that use the library through its public entry point only (the diagnostics command line tool goes here). Each is a separate project, never part of the published package, and never imports from `src/`
 - `README.md` how to use the API (not design material)
 - `CLAUDE.md` this file. Project notes for Claude live at the top level
 
