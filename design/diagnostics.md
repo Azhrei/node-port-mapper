@@ -132,9 +132,11 @@ When old files are **removed** (the retention rules the owner asked for: B files
 
 | Rule                   | Setting              | Meaning                                                                                                                                 |
 | ---------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| by time frame (A)      | `maxAgeDays`         | Files whose newest entry is older than this are deleted.                                                                                |
+| by time frame (A)      | `maxAgeDays`         | Files created longer ago than this are deleted. Age is the creation stamp in the name, so no file is read or inspected.                 |
 | by number of files (B) | `maxFilesPerGateway` | Each gateway keeps at most this many files, newest first. The one being written counts.                                                 |
 | by gateway (C)         | `maxGateways`        | Only this many gateways keep files. When a new gateway appears beyond the limit, the one written to least recently loses all its files. |
+
+The file being written is never deleted. The sink needs to append to a file, which `FileApi` did not offer, so `FileApi` gained `appendText(path, data)` (built, with a node implementation using mode 0600). The sink never appends to a file left by an earlier run, it always starts a new one. Lines hold the entries as recorded, because the files stay on the machine. Reports built from the collector are the redacted form to share.
 
 Pruning runs after a new file has been created, never before, and a delete that fails is retried at the next pruning, as in the memento store. The three rules apply together: a file goes if it breaks any of them. `maxFileBytes` and `maxFileAgeHours` are not in the owner's list. They are added because rotation needs a trigger, and are marked for review.
 

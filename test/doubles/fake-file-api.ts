@@ -1,7 +1,7 @@
 import { dirname, basename } from 'node:path';
 import type { FileApi } from '../../src/manager/json-file-memento-store.js';
 
-type Operation = 'readText' | 'writeText' | 'remove' | 'list' | 'makeDirectory';
+type Operation = 'readText' | 'writeText' | 'appendText' | 'remove' | 'list' | 'makeDirectory';
 
 /** An in-memory file system. Operations are recorded, and any of them can be made to fail. */
 export class FakeFileApi implements FileApi {
@@ -22,6 +22,13 @@ export class FakeFileApi implements FileApi {
     this.operations.push(`writeText ${path}`);
     return this.guarded('writeText', () => {
       this.files.set(path, data);
+    });
+  }
+
+  appendText(path: string, data: string): Promise<void> {
+    this.operations.push(`appendText ${path}`);
+    return this.guarded('appendText', () => {
+      this.files.set(path, (this.files.get(path) ?? '') + data);
     });
   }
 

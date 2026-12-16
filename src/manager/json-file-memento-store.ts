@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { mkdir, open, readFile, readdir, rm } from 'node:fs/promises';
+import { appendFile, mkdir, open, readFile, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PortMappingError, PortMappingErrorCode } from '../errors/port-mapping-error.js';
 import { systemClock, type Clock } from '../time/clock.js';
@@ -13,6 +13,8 @@ export interface FileApi {
   readText(path: string): Promise<string | undefined>;
   /** Creates or replaces the file and flushes it to disk before resolving. */
   writeText(path: string, data: string): Promise<void>;
+  /** Adds text to the end of the file, creating it when missing. */
+  appendText(path: string, data: string): Promise<void>;
   /** Deletes the file. A missing file is not an error. */
   remove(path: string): Promise<void>;
   /** The names (not paths) of the files in a directory. A missing directory has none. */
@@ -49,6 +51,9 @@ export const nodeFileApi: FileApi = {
     } finally {
       await handle.close();
     }
+  },
+  async appendText(path, data) {
+    await appendFile(path, data, { encoding: 'utf8', mode: 0o600 });
   },
   async remove(path) {
     await rm(path, { force: true });
