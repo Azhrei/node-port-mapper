@@ -179,8 +179,55 @@ Exports:
 - **NAT-PMP:** `NatPmpClient`, `NatPmpClientOptions`, `RetryPolicy`, and the reset helpers `detectGatewayReset` and `epochObservationOf`.
 - **PCP:** `PcpClient`, `PcpClientOptions`, `RandomSource` with `systemRandomSource`, and `detectPcpServerReset`. `RetryPolicy` gains `maxDelayMs` and `jitter`, and `PortMappingError` gains `retryAfterSeconds`.
 - **UPnP:** `UpnpClient` and `UpnpClientOptions`, `UpnpPinholeClient` with `UpnpPinholeClientOptions` and `FirewallStatus`, and `UpnpFamilyClient`, which routes by address family. `UdpSocketOptions` gains `multicastTtl`.
-- **Manager:** `PortManager` with `PortManagerOptions`, `StartOptions`, `StartResult`, `PortManagerEvent`, and `RecoveryReport`. `MappingMemento` with `parseMemento`, `MementoStore` with `InMemoryMementoStore` and `JsonFileMementoStore` (and its `FileApi`, default `nodeFileApi`), `GatewayLocator` with `StaticGatewayLocator` and `OsGatewayLocator` (with its `CommandRunner` and `InterfaceTable` seams), and `createDefaultClients`. `ProtocolClient` gains the optional `hasGatewayReset`.
+- **Manager:** `PortManager` with `PortManagerOptions`, `StartOptions`, `StartResult`, `PortManagerEvent`, and `RecoveryReport`. `MappingMemento` with `parseMemento`, `MementoStore` with `InMemoryMementoStore` and `JsonFileMementoStore` (and its `FileApi`, default `nodeFileApi`), `GatewayLocator` (with the optional `locateAll`) with `StaticGatewayLocator` and `OsGatewayLocator` (with its `CommandRunner` and `InterfaceTable` seams), and `createDefaultClients`. `ProtocolClient` gains the optional `hasGatewayReset`.
+- **Diagnostics:** see below.
 - **Helpers:** `createMappingId` and `validateMappingRequest`.
+
+### Diagnostics for routers that misbehave
+
+Some routers implement these protocols badly. The library can record what happened so you can see why. Nothing here is on unless you ask for it, and nothing is ever sent to anyone.
+
+```ts
+import {
+  NodeNetworkTransport,
+  PortManager,
+  OsGatewayLocator,
+  createDiagnostics,
+  systemClock,
+  systemRandomSource,
+  systemScheduler,
+} from '@azhrei/node-port-mapper';
+
+const { collector, transport } = createDiagnostics({
+  transport: new NodeNetworkTransport(),
+  clock: systemClock,
+});
+const manager = new PortManager({
+  transport,
+  diagnostics: collector,
+  clock: systemClock,
+  scheduler: systemScheduler,
+  random: systemRandomSource,
+  locator: new OsGatewayLocator(),
+});
+
+manager.subscribe((event) => {
+  if (event.type === 'diagnostic-report') {
+    // event.reason is 'error', 'mapping-lost', or 'gateway-reset'
+    console.log(event.report); // redacted, safe to attach to an issue
+  }
+});
+const report = manager.getDiagnostics(); // or ask for one at any time
+```
+
+- **The trace** is a bounded in-memory buffer of every datagram and HTTP exchange, plus notes that explain why a reply was ignored. The first entries of each gateway are pinned so a long run cannot push them out. Limits are in `DiagnosticsConfig.buffer`.
+- **Reports** (`buildReport`, `formatReport`, `redactReport`) are pseudonymized by default: addresses, MAC addresses, serial numbers, UDNs, and mapping descriptions become stable placeholders such as `private-1` and `global-1`, and the kind of address stays readable. The make and model of the router are kept, since they are the point. A datagram that cannot be redacted with certainty loses its bytes and keeps its length.
+- **`diagnose()`** probes every gateway with a default route (a locator's optional `locateAll`) and reports what each answers, who it says it is, and its external address, with hints such as a suspected double NAT. `interfaces: 'all'` also sends a multicast search out of every interface. It creates no mappings.
+- **`FileSink`** writes the trace to rotating files, one set per gateway, with retention by age, by files per gateway, and by number of gateways.
+- **One JSON file** configures all of it: `parseDiagnosticsConfig` and `loadDiagnosticsConfig`. The library never looks for the file itself.
+- **Reachability** (`EchoIpReachabilityChecker`) can ask an outside service whether a mapped TCP port is reachable from the internet. It is off by default, the service sees only your public address and the port, and you must inject it yourself. The default service is `ifconfig.co`, the public instance of the open source [echoip](https://github.com/mpolden/echoip). Its port test checks the address the request comes from, and the public site asks automated callers for at most one request a minute. If you want no limit and no outside dependency, you can run your own `echoip` with its `-p` option, on a host outside your network that is reachable from the internet, and point the `url` of the service at it.
+
+A command line tool that uses all of this lives in [`examples/diagnostics-cli`](examples/diagnostics-cli). It is an example, not part of the package. Design: [`design/diagnostics.md`](design/diagnostics.md).
 
 ## Development
 

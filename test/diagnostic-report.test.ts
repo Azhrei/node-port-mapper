@@ -4,6 +4,7 @@ import {
   buildReport,
   formatReport,
   identityFromDescription,
+  redactReport,
 } from '../src/index.js';
 import { FakeClock } from './doubles/fake-clock.js';
 
@@ -77,5 +78,18 @@ describe('buildReport and formatReport', () => {
     expect(text).toContain('redaction: pseudonymize');
     expect(text).toContain('trace (');
     expect(text).not.toContain('192.168.1.1');
+  });
+});
+
+describe('redactReport', () => {
+  it('redacts a report that holds real values and leaves a redacted one alone', () => {
+    const clock = new FakeClock(0);
+    const collector = new DiagnosticsCollector({ clock });
+    collector.setGateway('192.168.1.1');
+    collector.note('x', 'from 192.168.1.1');
+    const raw = buildReport({ collector, clock, redaction: 'none' });
+    const redacted = redactReport(raw);
+    expect(JSON.stringify({ ...redacted, redaction: 0 })).not.toContain('192.168.1.1');
+    expect(redactReport(redacted)).toBe(redacted);
   });
 });

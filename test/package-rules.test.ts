@@ -28,6 +28,8 @@ describe('findUnexpectedFiles', () => {
     'CLAUDE.md',
     '.github/workflows/ci.yml',
     'tsconfig.json',
+    'examples/diagnostics-cli/package.json',
+    'examples/diagnostics-cli/src/main.ts',
     'dist/index.js.map',
     'dist/notes.txt',
     'dist.js',

@@ -72,4 +72,4 @@ classDiagram
 | PortManager and MappingMemento              | `port-manager.md`              | Built                              |
 | Operating system gateway locator            | `os-gateway-locator.md`        | Built                              |
 | UPnP IPv6 pinhole client                    | `upnp-ipv6-pinhole.md`         | Built                              |
-| Diagnostics for broken gateways             | `diagnostics.md`               | Design for review                  |
+| Diagnostics for broken gateways             | `diagnostics.md`               | Built                              |

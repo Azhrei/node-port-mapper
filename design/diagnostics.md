@@ -1,6 +1,6 @@
 # Diagnostics for broken gateways
 
-Status: **Design, owner decisions recorded. Nothing is built.** The owner answered every decision and open question in the first review. Those answers are folded in below, and three things were added because of them: a configuration file, rotating file output, and an optional reachability check. The additions are marked for review.
+Status: **Built.** The owner approved every decision, and the build followed the six steps in the build order. Where the build differs from the design, the section "Deviations from the design" at the end says so.
 
 Some routers implement PCP, NAT-PMP, or UPnP badly. Today a failure reaches the application as a `PortMappingError` with a code and a message, and the evidence needed to understand it (the bytes on the wire, the device that answered, what happened earlier in the session) is gone. This feature adds a way to capture that evidence cheaply, turn it into a report a user can share, and scan the gateways of a multihomed host. A command line tool built on the library is described at the end, but it is **not part of the published package**.
 
@@ -336,7 +336,7 @@ test/
   ring-buffer-sink.test.ts, tracing-transport.test.ts, redaction.test.ts,
   identity.test.ts, report.test.ts, diagnose.test.ts, file-sink.test.ts,
   config.test.ts, reachability.test.ts
-examples/                 the command line tool, created when it is built (see above)
+examples/                 the command line tool, built, see `examples/diagnostics-cli`
 ```
 
 ## Testing
@@ -381,3 +381,18 @@ The owner accepts the public ifconfig.co as the default dependency, and asked th
 
 - Are `maxFileBytes` (default 1 MiB) and `maxFileAgeHours` (default 24) good triggers, and are 14 days, 10 files, and 4 gateways good retention defaults?
 - Should `examples/` have its own CI job, or stay manual like the e2e suites?
+
+## Deviations from the design
+
+Found while building. None changes a decision the owner made.
+
+- **No MAC vendor prefix.** The design said PCP and NAT-PMP devices would be identified by the vendor prefix of their MAC address when the operating system exposes it. That is not built. Node has no portable way to read the neighbour table, and each platform needs its own command and parser. PCP and NAT-PMP gateways are identified only by what the UPnP description says, when the same router also answers UPnP. This can be added later behind a seam like `CommandRunner`.
+- **`ReachabilityChecker.check` signature.** It takes `{ target, externalPort, internalPort, protocol, signal }` and returns a `ReachabilityResult` (service, time, outcome, the address the service saw), not `{ reachable, seenAddress, detail }`. Both ports are needed because the mapping forwards the external port to the internal one, and the temporary listener must sit on the internal port.
+- **File age uses the creation stamp** in the file name, not the newest entry in the file, so pruning never reads a file. `FileApi` gained `appendText`.
+- **`DiagnosticReport.limits`** holds the buffer limits (`maxEntries`, `maxBytes`), not a list of what the report cannot show. The `redaction` field is an object with `mode`, what was replaced, and the placeholder addresses used inside datagram bytes. `target` and `metric` are not in the report. `GatewayDiagnosis.protocols` uses `{ natProtocol, answered, elapsedMs, error }`, and `externalKind` has more values (`documentation`, `unspecified`, `multicast`).
+- **Redaction of datagram bytes** can only hold addresses, so a placeholder such as `private-1` is written as a synthetic address of the same kind (for example `10.0.0.1`), and the report's `binaryPlaceholders` says which placeholder each one stands for. Text bodies use the names.
+- **`redactReport`** was added to the library, because the example tool's `report` command needs to redact a saved report and that must not live in the tool.
+- **`createDiagnostics`** is its own small module, not part of the collector.
+- **The example tool's `trace`** adds a two minute mapping, optionally checks it, and removes it. It does not wait for a renewal. `scan` and `probe` use the real network and are tested by hand.
+- **The `maxPinned` limit** counts pinned entries across all gateways. Each gateway pins its first eight.
+- **Lines in the file sink** are not redacted, because the files stay on the machine. Reports are the redacted form.

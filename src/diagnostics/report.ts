@@ -108,6 +108,35 @@ function redactDiagnosis(redactor: Redactor, diagnosis: GatewayDiagnosis): Gatew
   };
 }
 
+function redactionOf(
+  report: DiagnosticReport,
+  gateways: readonly GatewayDiagnosis[],
+  entries: readonly TraceEntry[],
+): DiagnosticReport {
+  const redactor = new Redactor();
+  for (const gateway of gateways) {
+    if (gateway.identity !== undefined) redactor.learnIdentity(gateway.identity);
+  }
+  const redactedEntries = redactor.entries(entries);
+  const redactedGateways = gateways.map((gateway) => redactDiagnosis(redactor, gateway));
+  return {
+    ...report,
+    redaction: { mode: 'pseudonymize', ...redactor.summary() },
+    gateways: redactedGateways,
+    entries: redactedEntries,
+  };
+}
+
+/**
+ * Redacts a report that holds real values, for sharing. A report that is already
+ * pseudonymized is returned as it is, since the real values are gone.
+ */
+export function redactReport(report: DiagnosticReport): DiagnosticReport {
+  return report.redaction.mode === 'pseudonymize'
+    ? report
+    : redactionOf(report, report.gateways, report.entries);
+}
+
 /** Snapshots the collector into a report, redacted by default. The collector is not changed. */
 export function buildReport(options: BuildReportOptions): DiagnosticReport {
   const mode = options.redaction ?? 'pseudonymize';
@@ -117,29 +146,18 @@ export function buildReport(options: BuildReportOptions): DiagnosticReport {
     const found = gateway.reachability ?? options.collector.reachabilityOf(gateway.gatewayAddress);
     return found === undefined ? gateway : { ...gateway, reachability: found };
   });
-  const common = {
-    version: 1 as const,
+  const report: DiagnosticReport = {
+    version: 1,
     createdAtMs: options.clock.nowMs(),
     library: { name: '@azhrei/node-port-mapper', version: options.libraryVersion ?? 'unknown' },
     runtime: options.runtime ?? defaultRuntime(),
+    redaction: { mode: 'none' },
+    gateways,
+    entries,
     dropped,
     limits: { maxEntries: limits.maxEntries, maxBytes: limits.maxBytes },
   };
-  if (mode === 'none') {
-    return { ...common, redaction: { mode }, gateways, entries };
-  }
-  const redactor = new Redactor();
-  for (const gateway of gateways) {
-    if (gateway.identity !== undefined) redactor.learnIdentity(gateway.identity);
-  }
-  const redactedEntries = redactor.entries(entries);
-  const redactedGateways = gateways.map((gateway) => redactDiagnosis(redactor, gateway));
-  return {
-    ...common,
-    redaction: { mode, ...redactor.summary() },
-    gateways: redactedGateways,
-    entries: redactedEntries,
-  };
+  return mode === 'none' ? report : redactionOf(report, gateways, entries);
 }
 
 function clock(ms: number): string {
