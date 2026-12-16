@@ -221,9 +221,13 @@ Owner decision: buffer tuning, rotation rules, and the reachability service live
   },
   "reachability": {
     "enabled": false,
-    "service": "canyouseeme",
+    "service": "ifconfig.co",
     "services": {
-      "canyouseeme": { "kind": "http-form", "url": "https://canyouseeme.org/" }
+      "ifconfig.co": {
+        "kind": "echoip-port",
+        "url": "https://ifconfig.co/port/",
+        "minIntervalSeconds": 60
+      }
     }
   }
 }
@@ -252,14 +256,32 @@ A mapping the router accepted but does not forward is the most common complaint,
 
 ### Optional reachability check (added after review)
 
-Owner preference: use **CanYouSeeMe.org**, with others possible, chosen in the configuration file. The design:
+The owner asked for a port checking service chosen in the configuration file. The owner preferred CanYouSeeMe.org but asked for a replacement if one has a published API. It has none (its public page shows only a form, with no API and no stated policy on automated use, as far as I could read), so the default is **ifconfig.co**, with its open source software as the fallback.
 
-- `ReachabilityChecker` is a seam: `check({ externalAddress, port, protocol, signal }) -> { reachable, detail }`. Nothing in the library calls it unless a checker is injected **and** the configuration enables it. The default is off, so the earlier decision stands that the library sends nothing to an outside host unprompted.
-- A checker implementation, `HttpFormReachabilityChecker`, is described by an entry in the configuration (`kind`, `url`, and the request and response rules that kind needs), so a different service is a configuration change.
-- The check needs something to answer the connection. For TCP a temporary listener must accept on the internal port while the check runs, so a second seam, `TcpListenerFactory`, is injected separately from `NetworkTransport`. That keeps every existing transport and fake unchanged. UDP cannot be checked this way by a web form and is reported as `not checked`.
-- The result goes into the `GatewayDiagnosis` as `reachability`, and the report records which service was contacted and when, because a third party saw the user's public address and a port. The report never includes anything about its own contents in that request.
+**Why ifconfig.co.** It is the public instance of the open source `echoip` program (BSD 3-Clause), and that program documents port testing: `GET /port/<n>` tests the port on the **address the request comes from**, and answers JSON with `ip`, `port`, and `reachable`, and in some versions a `status` such as `refused`. The `?ip=` option is documented as working everywhere except `/port`, so the service tests the caller only. That is what a host needs, and it cannot be used to probe anyone else. The public site states a limit for automated use, one request per minute, and says automated use is fine within it. I called `https://ifconfig.co/port/80` once while preparing this design and it returned `{"ip": ..., "port": 80, "reachable": false}` with no `status` field, so the checker must not require `status`. The public page itself does not describe the port endpoint, only the software's documentation does, which is a risk the owner should know about.
 
-**What I could not verify.** The public page of CanYouSeeMe.org shows a form with the visitor address and a port, and nothing else: no documented API, no automation or rate limit policy, no terms beyond a privacy link and a disclaimer, and no mention of IPv6. The request format and how the result is shown in the answer are not documented, so an implementation would have to read an HTML page, which can change without notice, and automating it may be against the service's wishes. **Before this part is built the owner should check the service's terms, or ask its operator, or pick a service that documents an API.** The design keeps the service in configuration for exactly that reason, and the rest of diagnostics does not depend on it. It is built last.
+**Why the caller only is useful here.** The service tests the address the request arrives from, so the request must leave through the gateway being tested. The checker binds the request to the target interface address (`HttpRequest.localAddress`, which the transport already supports), and the report records the address the service saw next to the external address the gateway reported. If they differ, that itself is a finding (a second NAT, or a request that left by another route).
+
+**Other services considered.**
+
+| Service              | Published API                                                           | Fit and problems                                                                                                                                           |
+| -------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ifconfig.co / echoip | Yes, in the open source README. Self-hostable with the `-p` flag.       | Chosen. Tests the caller only. One request a minute for automated use.                                                                                     |
+| portchecker.io       | Yes, `POST /api/query` (open source, GPL-3.0, self-hostable by Docker). | Takes a host and a list of ports. Its documentation page needs JavaScript, so I could not read the schema. Worth a later look. A good self-hosting choice. |
+| networktools.dev     | Yes, `GET /v1/port-test?port=&ip=`, free tier 50 requests a day.        | Status values other than `OPEN` are not documented. The operator is not named. IPv6 is not mentioned.                                                      |
+| portscan.com API     | Yes, documented.                                                        | Scans a fixed list of 32 ports or all ports of the caller, with no single port check. Does not fit.                                                        |
+| CanYouSeeMe.org      | No.                                                                     | Rejected for that reason.                                                                                                                                  |
+
+The checker is built so a different service is a configuration change when its format is one the code understands. Only the `echoip-port` kind is designed now. The kind for portchecker.io or networktools.dev is added only after someone reads its schema.
+
+**The seam.**
+
+- `ReachabilityChecker` is `check({ target, port, protocol, signal }) -> { reachable, seenAddress?, detail? }`. Nothing in the library calls it unless a checker is injected **and** the configuration enables it. The default is off, so the library sends nothing to an outside host unprompted.
+- `EchoIpReachabilityChecker` is the implementation for the `echoip-port` kind. It sends one GET to `<url><port>` with `Accept: application/json` from the target interface address, and reads `reachable`, `ip`, and optionally `status`. An answer without those fields, or a non-200 status, is `INVALID_RESPONSE` and never reads as "unreachable".
+- It spaces requests by `minIntervalSeconds` (default 60, the service limit), using the injected `Scheduler`, and treats HTTP 429 as a request to wait, not as a failure. Because of that limit, a scan checks only the ports the caller names, one at a time.
+- The check needs something to answer the connection. A temporary listener must accept on the port while the check runs, so a second seam, `TcpListenerFactory`, is injected separately from `NetworkTransport`. That keeps every existing transport and fake unchanged. The listener closes in a `finally`, and the checker refuses a port that something else already holds.
+- UDP cannot be checked this way. It is reported as `not checked`.
+- The result goes into the `GatewayDiagnosis` as `reachability`. The report records which service was contacted and when, because a third party saw the public address and a port. It sends nothing from the report.
 
 ## The command line tool (outside the package)
 
@@ -303,7 +325,7 @@ src/diagnostics/
   report.ts               DiagnosticReport, buildReport, formatReport
   diagnose.ts             diagnose (multi gateway scan)
   config.ts               DiagnosticsConfig, parseDiagnosticsConfig, loadDiagnosticsConfig
-  reachability.ts         ReachabilityChecker, TcpListenerFactory, HttpFormReachabilityChecker
+  reachability.ts         ReachabilityChecker, TcpListenerFactory, EchoIpReachabilityChecker
 src/manager/gateway-locator.ts   optional locateAll
 src/gateway/os-gateway-locator.ts  locateAll
 test/
@@ -322,7 +344,7 @@ examples/                 the command line tool, created when it is built (see a
 - **Redaction:** the strongest tests. Plant IPv4, IPv6, link local with zone, MAC, UDN, and serial values in headers, XML bodies, URLs, notes, and the hex of PCP and NAT-PMP datagrams, and assert none survives at `pseudonymize`, that equal inputs give equal placeholders, that kinds are kept, and that an unparseable datagram loses its hex.
 - **File sink and rotation:** a new file starts at the size limit and at the age limit, names are unique and never reused (including when the clock does not advance), entries go to the right gateway's files, `unassigned` is not counted as a gateway, each of the three retention rules deletes exactly what it should and in combination, the newest file always survives, a failed delete is retried at the next pruning, and file names never contain the gateway address.
 - **Configuration:** defaults for an empty object, every key's range, unknown keys, wrong types, wrong version, a missing file (defaults) and an unreadable one (error naming the file).
-- **Reachability:** with a scripted HTTP service, reachable, unreachable, unparseable answer, timeout, abort, UDP reported as `not checked`, the listener always closed, nothing sent when disabled or when no checker is injected.
+- **Reachability:** with a scripted HTTP service, reachable and unreachable answers with and without the `status` field, an answer missing its fields, a non-200 status, HTTP 429 waiting for the interval and trying again, requests spaced by `minIntervalSeconds` on the fake clock, the request bound to the interface address, a different `ip` in the answer recorded as a finding, timeout, abort, UDP reported as `not checked`, a port already in use refused, the listener always closed, and nothing sent when disabled or when no checker is injected.
 - **Report and diagnose:** a scripted multi gateway fake (one that answers PCP, one UPnP only, one silent, one with a private external address) gives the expected diagnoses, hints, and no mappings created. `formatReport` is checked against a fixed expected text.
 
 ## Decisions for review
@@ -336,7 +358,7 @@ examples/                 the command line tool, created when it is built (see a
 7. **The CLI is outside the published package and lives in `examples/`.** Approved by the owner.
 8. **The library sends nothing to an outside host by default.** The reachability check (decision 10) exists only when enabled in the configuration and injected. Approved by the owner as recommended.
 9. **Buffer defaults:** 512 entries, 1 MiB, 16 KiB per body, 64 pinned, all in the configuration file. Approved by the owner as recommended.
-10. **Reachability check through a configured service, CanYouSeeMe.org preferred,** with a listener seam and a default of off. Added for the owner's preference. The service has no documented API or automation policy, so the owner should confirm it is acceptable before this part is built. Built last.
+10. **Reachability check through a configured service, `ifconfig.co` by default,** with a listener seam and a default of off. The owner preferred CanYouSeeMe.org but asked for a documented API instead if one exists. ifconfig.co (the open source `echoip`) documents port testing, tests the caller only, and states a limit for automated use. Approved by the owner's instruction to replace it. Built last.
 11. **One configuration file in JSON** for buffer, redaction, file sink, and reachability, loaded through `FileApi`. Added for the owner's request.
 12. **Rotation per gateway with three retention rules** (`maxAgeDays`, `maxFilesPerGateway`, `maxGateways`) plus `maxFileBytes` and `maxFileAgeHours` as triggers. The triggers are my addition and need review.
 
@@ -344,11 +366,11 @@ examples/                 the command line tool, created when it is built (see a
 
 - Pseudonymize serial numbers, UDNs, and MACs by default: yes, identity need not be kept in the clear.
 - Where the tool lives: `examples/`.
-- Reachability service: CanYouSeeMe.org preferred, others possible, configured in the configuration file with the buffer values.
+- Reachability service: configured in the configuration file with the buffer values. CanYouSeeMe.org has no published API, so the owner asked for a replacement and `ifconfig.co` is the default.
 - File sink rotation: required, with rules by time frame, number of files, and gateway, all in the configuration file.
 
 ## Open questions
 
-- Is CanYouSeeMe.org acceptable for automated checks? Its terms and any API need confirming, see the reachability section.
+- Is relying on `ifconfig.co` acceptable given that its port endpoint is documented only in the software README, not on the public page? Should the project instead recommend self-hosting `echoip` (BSD licensed, `-p` flag) for heavy use?
 - Are `maxFileBytes` (default 1 MiB) and `maxFileAgeHours` (default 24) good triggers, and are 14 days, 10 files, and 4 gateways good retention defaults?
 - Should `examples/` have its own CI job, or stay manual like the e2e suites?
