@@ -18,6 +18,9 @@ function run(command, args, cwd) {
     cwd,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'inherit'],
+    // `npm publish --dry-run` runs prepublishOnly with npm_config_dry_run=true, which would make
+    // the nested `npm pack` and `npm install` write nothing. This script needs the real files.
+    env: { ...process.env, npm_config_dry_run: 'false' },
   });
 }
 

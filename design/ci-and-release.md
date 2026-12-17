@@ -154,3 +154,7 @@ Weekly updates for the `npm` ecosystem (dev dependencies grouped into one pull r
 - npm trusted publishing: https://docs.npmjs.com/trusted-publishers
 - Trusted publishing announcement: https://github.blog/changelog/2025-07-31-npm-trusted-publishing-with-oidc-is-generally-available/
 - Node.js release schedule: https://nodejs.org/about/previous-releases
+
+## Note: dry runs
+
+`npm publish --dry-run` runs `prepublishOnly` with `npm_config_dry_run=true`, which npm passes on to the nested `npm pack` and `npm install` in `scripts/verify-package.mjs`, so no tarball was written and the script failed with ENOENT. The script now sets `npm_config_dry_run=false` for its own npm commands.
