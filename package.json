@@ -1,6 +1,6 @@
 {
   "name": "@azhrei/node-port-mapper",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "A modular TypeScript library for managing NAT port mappings across PCP, NAT-PMP, and UPnP.",
   "keywords": [
     "nat",
