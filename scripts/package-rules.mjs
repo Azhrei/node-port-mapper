@@ -26,6 +26,7 @@ export const REQUIRED_EXPORTS = [
   'parseDiagnosticsConfig',
   'buildReport',
   'redactReport',
+  'renderBytes',
   'formatReport',
   'PcpClient',
   'Redactor',

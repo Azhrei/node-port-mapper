@@ -396,3 +396,4 @@ Found while building. None changes a decision the owner made.
 - **The example tool's `trace`** adds a two minute mapping, optionally checks it, and removes it. It does not wait for a renewal. `scan` and `probe` use the real network and are tested by hand.
 - **The `maxPinned` limit** counts pinned entries across all gateways. Each gateway pins its first eight.
 - **Lines in the file sink** are not redacted, because the files stay on the machine. Reports are the redacted form.
+- **Text report bytes:** `formatReport` prints a datagram as quoted text with C style escapes (`\n`, `\r`, `\t`, `\0`, `\xNN`) when every byte is ASCII, and as hex otherwise (`renderBytes`). The JSON report always holds hex.

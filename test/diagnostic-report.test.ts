@@ -5,6 +5,7 @@ import {
   formatReport,
   identityFromDescription,
   redactReport,
+  renderBytes,
 } from '../src/index.js';
 import { FakeClock } from './doubles/fake-clock.js';
 
@@ -91,5 +92,38 @@ describe('redactReport', () => {
     const redacted = redactReport(raw);
     expect(JSON.stringify({ ...redacted, redaction: 0 })).not.toContain('192.168.1.1');
     expect(redactReport(redacted)).toBe(redacted);
+  });
+});
+
+describe('renderBytes', () => {
+  const hex = (text: string): string => Buffer.from(text, 'latin1').toString('hex');
+
+  it('prints all-ASCII bytes as text with C style escapes', () => {
+    expect(renderBytes(hex('M-SEARCH * HTTP/1.1\r\nST: x\r\n\r\n'))).toBe(
+      '"M-SEARCH * HTTP/1.1\\r\\nST: x\\r\\n\\r\\n"',
+    );
+    expect(renderBytes(hex('a\tb\0c\x01"\\'))).toBe('"a\\tb\\0c\\x01\\"\\\\"');
+  });
+
+  it('keeps hex when any byte is not ASCII, and for empty input', () => {
+    expect(renderBytes('4142ff')).toBe('4142ff');
+    expect(renderBytes('')).toBe('');
+  });
+
+  it('is used by the text report only', () => {
+    const clock = new FakeClock(0);
+    const collector = new DiagnosticsCollector({ clock });
+    collector.record({
+      kind: 'udp-send',
+      socket: 1,
+      address: '239.255.255.250',
+      port: 1900,
+      bytesHex: hex('hi\r\n'),
+      byteLength: 4,
+      truncated: false,
+    });
+    const report = buildReport({ collector, clock, redaction: 'none' });
+    expect(formatReport(report)).toContain('"hi\\r\\n"');
+    expect(JSON.stringify(report)).toContain(hex('hi\r\n'));
   });
 });

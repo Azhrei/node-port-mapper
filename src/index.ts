@@ -113,7 +113,7 @@ export type {
   ReachabilityResult,
   RedactionMode,
 } from './diagnostics/report.js';
-export { buildReport, formatReport, redactReport } from './diagnostics/report.js';
+export { buildReport, formatReport, redactReport, renderBytes } from './diagnostics/report.js';
 export type { FileSinkOptions, RetentionLimits } from './diagnostics/file-sink.js';
 export { FileSink, gatewayKey } from './diagnostics/file-sink.js';
 export type { DiagnosticsConfig, ReachabilityServiceConfig } from './diagnostics/config.js';

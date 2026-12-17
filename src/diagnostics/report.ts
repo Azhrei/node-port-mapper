@@ -164,6 +164,44 @@ function clock(ms: number): string {
   return new Date(ms).toISOString();
 }
 
+const C_ESCAPES: Readonly<Record<number, string>> = {
+  0x00: '\\0',
+  0x07: '\\a',
+  0x08: '\\b',
+  0x09: '\\t',
+  0x0a: '\\n',
+  0x0b: '\\v',
+  0x0c: '\\f',
+  0x0d: '\\r',
+  0x1b: '\\e',
+  0x5c: '\\\\',
+  0x22: '\\"',
+};
+
+/**
+ * Shows datagram bytes for a person. When every byte is ASCII the result is quoted text with
+ * C style escapes for control codes (`\n`, `\r`, `\t`, and `\xNN` for the rest). Anything else
+ * stays hex. Pure.
+ */
+export function renderBytes(hex: string): string {
+  const bytes = Buffer.from(hex, 'hex');
+  if (bytes.length === 0 || bytes.some((byte) => byte > 0x7f)) {
+    return hex;
+  }
+  let out = '';
+  for (const byte of bytes) {
+    const escape = C_ESCAPES[byte];
+    if (escape !== undefined) {
+      out += escape;
+    } else if (byte < 0x20 || byte === 0x7f) {
+      out += `\\x${byte.toString(16).padStart(2, '0')}`;
+    } else {
+      out += String.fromCharCode(byte);
+    }
+  }
+  return `"${out}"`;
+}
+
 function entryLine(entry: TraceEntry, startMs: number): string {
   const at = `+${String(entry.atMs - startMs).padStart(6)}ms`;
   const who = entry.gateway === undefined ? '' : ` [${entry.gateway}]`;
@@ -175,7 +213,7 @@ function entryLine(entry: TraceEntry, startMs: number): string {
     case 'udp-send':
     case 'udp-receive': {
       const arrow = entry.kind === 'udp-send' ? 'to' : 'from';
-      const bytes = entry.hexOmitted === true ? '(bytes omitted)' : entry.bytesHex;
+      const bytes = entry.hexOmitted === true ? '(bytes omitted)' : renderBytes(entry.bytesHex);
       const cut = entry.truncated ? ' (cut)' : '';
       return `${at}${who} udp ${entry.kind === 'udp-send' ? 'send' : 'recv'} #${String(entry.socket)} ${arrow} ${entry.address}:${String(entry.port)} ${String(entry.byteLength)}B ${bytes}${cut}`;
     }
